@@ -1,0 +1,28 @@
+# Mis Cuentas
+
+App web (PWA) para llevar las cuentas personales por quincena, pensada para iPhone.
+
+- Quincenas según el día de pago real (cada 2 semanas, cada semana, dos veces al mes o mensual).
+- Pagos de una sola vez o que se repiten (semanal, cada 2 semanas, mensual, dos veces al mes, anual), con fecha de fin o número de pagos.
+- **Balanceo**: los pagos marcados como "divisibles" (renta, por ejemplo) se reparten entre la quincena donde vencen y las anteriores, para que siempre quede algo libre.
+- Gastos adicionales, varias cuentas (banco, efectivo, tarjeta, ahorros) y transferencias entre ellas.
+- Cambiar el monto u omitir un pago solo una vez (útil para la luz o el gas).
+- Funciona sin internet.
+
+## Privacidad
+
+No hay servidor ni base de datos. Todo se guarda en el almacenamiento local del navegador del celular.
+Para no perder nada: **Ajustes → Exportar** de vez en cuando (a Archivos / iCloud Drive) e **Importar** para recuperar.
+
+## Instalar en el iPhone
+
+1. Abrir la página en **Safari**.
+2. Botón **Compartir** → **Agregar a pantalla de inicio**.
+3. Abrirla siempre desde ese ícono.
+
+## Publicar gratis con GitHub Pages
+
+En el repositorio: **Settings → Pages → Deploy from a branch → `main` / `(root)`**.
+La dirección queda como `https://USUARIO.github.io/NOMBRE-DEL-REPO/`.
+
+Al cambiar `app.js` o `styles.css`, subir el número de versión en `index.html` (`?v=`) y en `sw.js` (`CACHE` y `FILES`) para que el celular reciba la actualización.

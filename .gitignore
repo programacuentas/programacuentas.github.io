@@ -1,0 +1,4 @@
+.DS_Store
+.claude/
+*.json.bak
+mis-cuentas-*.json
