@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -235,7 +235,7 @@ function endSession(keepData) {
   if (!keepData) localStorage.removeItem(dataKey());
   localStorage.removeItem(SESS_KEY);
   SESSION = null; S = clone(DEFAULT); SYNC.dirty = false;
-  AUTH.mode = 'login'; AUTH.force = true; VIEW = 'home'; SEL = null; render();
+  AUTH.mode = 'login'; AUTH.force = true; VIEW = 'start'; SEL = null; render();
 }
 
 /* ---------- recurrencias ---------- */
@@ -509,7 +509,7 @@ function toggleLine(pk) {
 
 /* ---------- vistas ---------- */
 const main = $('#main');
-let VIEW = 'home', SEL = null, PLAN = [], LINES = {}, HMODE = 'one';
+let VIEW = 'start', SEL = null, PLAN = [], LINES = {}, HMODE = 'one';
 const needsOnboarding = () => !S.settings.onboarded && !S.items.length;
 const checkSvg = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const chev = d => `<svg viewBox="0 0 24 24" width="20" height="20"><path d="${d === 'l' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -523,10 +523,18 @@ const TOOLS = [
   ['credits', '💳', 'Créditos', 'Lo que debes y calculadora'],
   ['subs', '📺', 'Suscripciones', 'Lo que pagas cada mes sin darte cuenta'],
 ];
-const TAB_OF = { home: 'home', cal: 'cal', plan: 'plan', accounts: 'accounts', tools: 'tools', goals: 'tools', cats: 'tools', transport: 'tools', credits: 'tools', subs: 'tools' };
-const FAB_VIEWS = ['home', 'cal', 'plan', 'accounts', 'goals', 'transport', 'credits', 'subs'];
+const TAB_OF = { start: 'start', home: 'home', cal: 'cal', plan: 'plan', accounts: 'accounts', tools: 'tools', goals: 'tools', cats: 'tools', transport: 'tools', credits: 'tools', subs: 'tools' };
+const FAB_VIEWS = ['start', 'home', 'cal', 'plan', 'accounts', 'goals', 'transport', 'credits', 'subs'];
 const initials = n => String(n || '').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase();
-const firstName = () => String(S.profile.name || '').trim().split(/\s+/)[0] || '';
+const USER_EMO = ['😀', '😎', '🤓', '🥳', '😇', '🤠', '🦁', '🐯', '🐱', '🐶', '🦊', '🐼', '🐨', '🐻', '🦄', '🐝', '🌸', '🌻', '🌵', '🍀', '⭐', '🌙', '☀️', '🔥', '💎', '🚀', '🎯', '🎸', '🎧', '⚽', '🏀', '☕', '🌮', '🍕', '🧁', '👑'];
+const displayName = () => String(S.profile.name || '').trim() || (SESSION ? cap(SESSION.user) : '');
+const firstName = () => displayName().split(/\s+/)[0] || '';
+/* Lo que va dentro del círculo del perfil: el emoji elegido, o las iniciales. */
+function avatarInner() {
+  if (S.profile.emoji) return `<span class="aemo">${esc(S.profile.emoji)}</span>`;
+  const n = displayName();
+  return n ? esc(initials(n)) : userSvg;
+}
 function hello() {
   const h = new Date().getHours(), n = firstName();
   if (!n) return 'Quincenas';
@@ -536,8 +544,8 @@ function appbar(back) {
   const n = S.profile.name;
   return `<div class="appbar">
     ${back ? `<button class="icon-btn" data-act="view" data-view="${back}" aria-label="Volver">${chev('l')}</button>` : `<button class="icon-btn" data-act="menu" aria-label="Abrir menú">${menuSvg}</button>`}
-    <button class="brand" data-act="view" data-view="home"><img src="icons/icon.svg" alt=""><span>Mis Cuentas</span></button>
-    <button class="avatar" data-act="profile" aria-label="Mi perfil">${n ? esc(initials(n)) : userSvg}${SESSION ? `<i class="sdot ${SYNC.state}"></i>` : ''}</button></div>`;
+    <button class="brand" data-act="view" data-view="start"><img src="icons/icon.svg" alt=""><span>Mis Cuentas</span></button>
+    <button class="avatar" data-act="profile" aria-label="Mi perfil">${avatarInner()}${SESSION ? `<i class="sdot ${SYNC.state}"></i>` : ''}</button></div>`;
 }
 
 function render() {
@@ -546,11 +554,56 @@ function render() {
   $('#tabs').hidden = ob;
   $('#fab').hidden = ob || !FAB_VIEWS.includes(VIEW);
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === TAB_OF[VIEW]));
-  const V = { home: vHome, cal: vCal, plan: vPlan, accounts: vAccounts, tools: vTools, goals: vGoals, cats: vCats, transport: vTransport, credits: vCredits, subs: vSubs, settings: vSettings };
+  const V = { start: vStart, home: vHome, cal: vCal, plan: vPlan, accounts: vAccounts, tools: vTools, goals: vGoals, cats: vCats, transport: vTransport, credits: vCredits, subs: vSubs, settings: vSettings };
   main.innerHTML = auth ? vAuth() : ob ? vOnboard() : (V[VIEW] || vHome)();
 }
 
 function currentIndex() { const t = today(); return Math.max(0, PLAN.findIndex(p => t >= p.start && t <= p.end)); }
+
+/* ---------- inicio: saludo, resumen de la quincena y menú principal ---------- */
+const WD_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const longDate = n => { const p = parts(n); return `${WD_L[p.w]} ${p.d} de ${MONTHS_L[p.m - 1]}`; };
+const START_TILES = [
+  ['goQ', '', '🗓️', 'Mi quincena', 'Qué pagar y qué te queda'],
+  ['goNext', '', '🔭', 'Próximas quincenas', 'Lo que viene'],
+  ['quickGasto', '', '🛒', 'Anotar un gasto', 'Mercado, gasolina…'],
+  ['view', 'cats', '📊', 'Mis gastos', 'Por categoría, mes a mes'],
+  ['view', 'plan', '🧾', 'Mis pagos', 'Renta, servicios, créditos'],
+  ['view', 'goals', '🐷', 'Mis ahorros', 'Metas por quincena'],
+  ['view', 'cal', '📅', 'Calendario', 'Mes a mes'],
+  ['view', 'accounts', '🏦', 'Mis cuentas', 'Saldos y movimientos'],
+];
+function vStart() {
+  const t = today(), n = firstName(), h = new Date().getHours();
+  const hi = (h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches');
+  const cur = currentIndex(), p = PLAN[cur];
+  let sum = '';
+  if (p) {
+    const outs = p.lines.filter(l => l.kind === 'out' && !l.skip && l.part > 0);
+    const pending = outs.filter(l => !S.done[l.pk]);
+    const nextL = pending.slice().sort((a, b) => a.due - b.due)[0];
+    sum = `<button class="card start-sum" data-act="goQ">
+      <div class="ss-top"><span>Tu quincena · ${fds(p.start)} – ${fds(p.end)}</span>${chev('r')}</div>
+      <div class="ss-free"><small>Te queda libre</small><b class="num ${p.free < 0 ? 'neg' : 'pos'}">${money(p.free)}</b></div>
+      <div class="ss-row"><span>💵 Recibes <b class="num">${money(p.income)}</b></span><span>🧾 Pagas <b class="num">${money(p.out)}</b></span>${p.save > 0 ? `<span>🐷 Guardas <b class="num">${money(p.save)}</b></span>` : ''}</div>
+      <div class="ss-next">${pending.length ? `Te ${pending.length === 1 ? 'falta 1 pago' : `faltan ${pending.length} pagos`}${nextL ? ` · el próximo: <b>${esc(nextL.it.name)}</b> ${money(nextL.part)}, ${fds(nextL.due)}` : ''}` : outs.length ? '✅ Ya hiciste todos los pagos de esta quincena' : '🎉 No tienes pagos en esta quincena'}</div>
+    </button>`;
+  }
+  return `
+  ${appbar()}
+  <div class="start-hero">
+    <button class="avatar xl" data-act="profile" aria-label="Mi perfil">${avatarInner()}</button>
+    <div class="sh-hi">${hi}${n ? ', ' + esc(n) : ''}</div>
+    <div class="sh-date">${cap(longDate(t))}</div>
+  </div>
+  ${sum}
+  <div class="tools start-tiles">${START_TILES.map(([act, v, e, name, sub]) => `<button class="tool" data-act="${act}" ${v ? `data-view="${v}"` : ''}><span class="ti">${e}</span><b>${name}</b><small>${sub}</small></button>`).join('')}</div>
+  <div class="list" style="margin-top:12px">
+    <button class="row" data-act="view" data-view="tools"><span class="emo">🧰</span><span class="grow"><div class="t">Más herramientas</div><div class="s">Transporte, créditos, suscripciones</div></span>${chev('r')}</button>
+    <button class="row" data-act="profile"><span class="emo">${S.profile.emoji ? esc(S.profile.emoji) : '👤'}</span><span class="grow"><div class="t">Mis datos</div><div class="s">Nombre, emoji${SESSION ? ' y PIN' : ''}</div></span>${chev('r')}</button>
+    <button class="row" data-act="view" data-view="settings"><span class="emo">⚙️</span><span class="grow"><div class="t">Ajustes</div><div class="s">Moneda, balanceo, respaldo</div></span>${chev('r')}</button>
+  </div>`;
+}
 
 function vHome() {
   const P = PLAN, t = today();
@@ -819,8 +872,8 @@ function vSettings() {
   ${appbar()}
   <div class="top"><h1>Ajustes</h1></div>
   <div class="sec"><span>Mi perfil</span></div>
-  <div class="list"><button class="row" data-act="profile"><span class="avatar lg">${S.profile.name ? esc(initials(S.profile.name)) : userSvg}</span>
-    <span class="grow"><div class="t">${S.profile.name ? esc(S.profile.name) : 'Ponle tu nombre'}</div><div class="s">Toca para cambiarlo</div></span>${chev('r')}</button></div>
+  <div class="list"><button class="row" data-act="profile"><span class="avatar lg">${avatarInner()}</span>
+    <span class="grow"><div class="t">${displayName() ? esc(displayName()) : 'Ponle tu nombre'}</div><div class="s">Toca para cambiar tu nombre, tu emoji o tu PIN</div></span>${chev('r')}</button></div>
   <div class="sec"><span>Balancear quincenas</span></div>
   <div class="group">
     <label class="toggle"><input type="checkbox" data-set="balance" ${st.balance ? 'checked' : ''}><span><b>Balancear pagos</b><small>Los pagos marcados como “divisibles” (por ejemplo la renta) se reparten entre la quincena donde vencen y las anteriores, para que siempre quede algo libre.</small></span></label>
@@ -875,10 +928,10 @@ const pinInput = (name, ac, ph = '4 números') => `<input name="${name}" type="p
 function vAuth() {
   if (INVITE && INVITE.loading) return `<div class="welcome" style="padding-top:80px"><div class="logo-wrap"><img class="logo" src="icons/icon.svg" alt=""></div><h1>Mis Cuentas</h1><p>Abriendo tu invitación…</p></div>`;
   const inv = INVITE && INVITE.data ? INVITE : null;
-  const signup = !!inv || AUTH.mode === 'signup';
+  const signup = AUTH.mode === 'signup' || (!!inv && AUTH.mode !== 'login');
   const note = INVITE && INVITE.claimed ? 'Esta invitación ya se usó. Entra con el usuario y el PIN que elegiste.'
     : INVITE && INVITE.missing ? 'No encontré esa invitación. Revisa que el link esté completo.' : '';
-  const intro = inv ? 'Tus cuentas ya están listas. Elige un usuario y un PIN de 4 números: con ellos entras desde cualquier celular.'
+  const intro = inv ? (signup ? 'Tus cuentas ya están listas. Elige un usuario y un PIN de 4 números: con ellos entras desde cualquier celular.' : 'Entra con tu usuario y tu PIN, y te cargo las cuentas de la invitación.')
     : AUTH.migrate ? 'Crea tu usuario y lo que tienes en este celular se guarda en la nube.'
     : signup ? 'Crea tu usuario y un PIN de 4 números para entrar desde cualquier celular.' : 'Entra con tu usuario y tu PIN.';
   return `
@@ -893,7 +946,7 @@ function vAuth() {
     </div>
     ${AUTH.err ? `<p class="hint" style="color:var(--red);font-weight:600">${esc(AUTH.err)}</p>` : ''}
     <button class="btn primary block" type="submit" ${AUTH.busy ? 'disabled' : ''} style="margin-top:16px">${AUTH.busy ? 'Un momento…' : signup ? 'Crear mi usuario' : 'Entrar'}</button>
-    ${inv ? '' : `<button class="btn block" type="button" data-act="authMode" data-m="${signup ? 'login' : 'signup'}">${signup ? 'Ya tengo usuario: entrar' : 'Crear un usuario nuevo'}</button>`}
+    <button class="btn block" type="button" data-act="authMode" data-m="${signup ? 'login' : 'signup'}">${signup ? 'Ya tengo usuario: entrar' : inv ? 'Crear mi usuario' : 'Crear un usuario nuevo'}</button>
     ${AUTH.migrate ? `<button class="link" type="button" data-act="authCancel" style="display:block;margin:14px auto 0">Cancelar</button>`
       : inv ? '' : `<button class="link" type="button" data-act="useLocal" style="display:block;margin:14px auto 0">Usar sin usuario (solo en este celular)</button>`}
   </form>
@@ -901,7 +954,7 @@ function vAuth() {
 }
 async function doAuth(f) {
   const raw = fv(f, 'user').trim(), user = normUser(raw), pin = fv(f, 'pin');
-  const inv = INVITE && INVITE.data ? INVITE : null, signup = !!inv || AUTH.mode === 'signup';
+  const inv = INVITE && INVITE.data ? INVITE : null, signup = AUTH.mode === 'signup' || (!!inv && AUTH.mode !== 'login');
   AUTH.user = raw;
   const fail = m => { AUTH.err = m; AUTH.busy = false; render(); };
   if (user.length < 3) return fail('El usuario necesita al menos 3 letras o números (sin espacios).');
@@ -915,6 +968,7 @@ async function doAuth(f) {
     if (signup) {
       S = inv ? normalize(JSON.parse(inv.data)) : AUTH.migrate ? prev : clone(DEFAULT);
       if (inv) S.settings.onboarded = true;
+      if (!S.profile.name) S.profile.name = raw;
       S.updatedAt = Date.now(); saveLocal();
       await push().catch(syncErr);
       if (inv) await fsSet('invitaciones/' + inv.code, { name: inv.name || '', claimedBy: SESSION.uid }).catch(() => {});
@@ -922,12 +976,21 @@ async function doAuth(f) {
     } else {
       S = load();
       await pull();
+      if (inv && (!S.items.length || confirm(`Ya tenías cuentas en este usuario. ¿Reemplazarlas por las de la invitación de ${inv.name || 'tu invitación'}?`))) {
+        const keepName = S.profile.name, keepEmo = S.profile.emoji;
+        S = normalize(JSON.parse(inv.data)); S.settings.onboarded = true;
+        if (!S.profile.name) S.profile.name = keepName || raw;
+        if (!S.profile.emoji && keepEmo) S.profile.emoji = keepEmo;
+        S.updatedAt = Date.now(); saveLocal();
+        await push().catch(syncErr);
+        await fsSet('invitaciones/' + inv.code, { name: inv.name || '', claimedBy: SESSION.uid }).catch(() => {});
+      }
     }
     const welcome = signup ? `¡Listo, ${esc(user)}! Tu usuario quedó creado` : `¡Hola de nuevo!`;
     Object.assign(AUTH, { mode: 'login', force: false, migrate: false, busy: false, err: '', user: '' });
     INVITE = null;
     if (location.search) history.replaceState(null, '', location.pathname);
-    SEL = null; VIEW = 'home'; render(); window.scrollTo(0, 0); toast(welcome);
+    SEL = null; VIEW = 'start'; render(); window.scrollTo(0, 0); toast(welcome);
   } catch (e) { fail(authMsg(e)); }
 }
 async function loadInvite(code) {
@@ -936,7 +999,7 @@ async function loadInvite(code) {
     const d = await fsGet('invitaciones/' + code, false);
     INVITE = !d ? { code, missing: true } : d.claimedBy ? { code, claimed: true } : { code, name: d.name || '', data: d.data };
   } catch (e) { INVITE = { code, error: true }; AUTH.err = 'Sin conexión: abre el link cuando tengas internet.'; }
-  if (!INVITE.data) AUTH.mode = 'login';
+  AUTH.mode = INVITE.data ? 'signup' : 'login';
   render();
 }
 function pinSheet() {
@@ -1360,9 +1423,9 @@ function openMenu() {
   const item = (go, e, label, on) => `<button class="ditem ${on ? 'on' : ''}" data-go="${go}"><span>${e}</span>${label}</button>`;
   w.innerHTML = `<div class="sheet-backdrop" data-close></div><nav class="drawer" aria-label="Menú">
     <div class="dhead"><img src="icons/icon.svg" alt=""><div><b>Mis Cuentas</b><small>Versión ${VERSION}</small></div></div>
-    <button class="dprof" data-go="profile"><span class="avatar lg">${n ? esc(initials(n)) : userSvg}</span><span class="grow"><b>${n ? esc(n) : 'Ponle tu nombre'}</b><small>Mi perfil</small></span>${chev('r')}</button>
+    <button class="dprof" data-go="profile"><span class="avatar lg">${avatarInner()}</span><span class="grow"><b>${displayName() ? esc(displayName()) : 'Ponle tu nombre'}</b><small>Mi perfil</small></span>${chev('r')}</button>
     <div class="dsec">Mis cuentas</div>
-    ${item('home', '🗓️', 'Quincenas', VIEW === 'home')}${item('cal', '📅', 'Calendario', VIEW === 'cal')}${item('plan', '🧾', 'Pagos', VIEW === 'plan')}${item('accounts', '🏦', 'Cuentas', VIEW === 'accounts')}
+    ${item('start', '🏠', 'Inicio', VIEW === 'start')}${item('home', '🗓️', 'Quincenas', VIEW === 'home')}${item('cal', '📅', 'Calendario', VIEW === 'cal')}${item('plan', '🧾', 'Pagos', VIEW === 'plan')}${item('accounts', '🏦', 'Cuentas', VIEW === 'accounts')}
     <div class="dsec">Herramientas</div>
     ${TOOLS.map(([k, e, l]) => item(k, e, l, VIEW === k)).join('')}
     <div class="dsec">Más</div>
@@ -1385,9 +1448,12 @@ function openMenu() {
 function go(view) { VIEW = view; if (view === 'home') SEL = null; render(); window.scrollTo(0, 0); }
 function profileSheet() {
   openSheet('Mi perfil', `
-    <div class="prof-hero"><span class="avatar xl" id="pav">${S.profile.name ? esc(initials(S.profile.name)) : userSvg}</span></div>
-    <div class="group"><label class="field"><span>Nombre</span><input name="name" value="${esc(S.profile.name)}" placeholder="¿Cómo te llamas?" autocomplete="given-name"></label></div>
-    <p class="hint">Solo se usa para saludarte.</p>
+    <div class="prof-hero"><span class="avatar xl" id="pav">${avatarInner()}</span></div>
+    <input type="hidden" name="emoji" value="${esc(S.profile.emoji || '')}">
+    <div class="group"><label class="field"><span>Nombre</span><input name="name" value="${esc(displayName())}" placeholder="¿Cómo te llamas?" autocomplete="given-name"></label></div>
+    <div class="sec"><span>Mi emoji</span></div>
+    <div class="emogrid">${USER_EMO.map(e => `<button type="button" data-emo="${e}" class="${S.profile.emoji === e ? 'on' : ''}">${e}</button>`).join('')}
+      <button type="button" data-emo="" class="txt ${S.profile.emoji ? '' : 'on'}">Sin emoji</button></div>
     ${SESSION ? `<div class="sec"><span>Mi usuario</span></div>
     <div class="group">
       <div class="field"><span>Usuario</span><b style="flex:1;text-align:right">${esc(SESSION.user)}</b></div>
@@ -1398,8 +1464,11 @@ function profileSheet() {
     <button type="button" class="choice" data-sa="migrate"><span class="emo">☁️</span><span><b>Crear usuario y PIN</b><small>Tus datos se guardan en la nube y puedes entrar desde cualquier celular.</small></span></button>` : ''}`,
   {
     onMount(f, close) {
-      f.elements.name.addEventListener('input', () => { const v = f.elements.name.value; $('#pav', f).innerHTML = v.trim() ? esc(initials(v)) : userSvg; });
+      const paint = () => { const em = f.elements.emoji.value, v = f.elements.name.value.trim(); $('#pav', f).innerHTML = em ? `<span class="aemo">${esc(em)}</span>` : v ? esc(initials(v)) : userSvg; };
+      f.elements.name.addEventListener('input', paint);
       f.addEventListener('click', e => {
+        const em = e.target.closest('[data-emo]');
+        if (em) { f.elements.emoji.value = em.dataset.emo; f.querySelectorAll('[data-emo]').forEach(x => x.classList.toggle('on', x === em)); paint(); return; }
         const b = e.target.closest('[data-sa]'); if (!b) return;
         close();
         if (b.dataset.sa === 'pin') setTimeout(pinSheet, 200);
@@ -1407,7 +1476,7 @@ function profileSheet() {
         if (b.dataset.sa === 'migrate') { AUTH.migrate = true; AUTH.mode = 'signup'; render(); window.scrollTo(0, 0); }
       });
     },
-    onSubmit(f) { S.profile.name = fv(f, 'name').trim(); save(); render(); toast(S.profile.name ? `¡Hola, ${firstName()}!` : 'Listo'); },
+    onSubmit(f) { S.profile.name = fv(f, 'name').trim(); S.profile.emoji = fv(f, 'emoji'); save(); render(); toast(firstName() ? `¡Listo, ${firstName()}!` : 'Listo'); },
   });
 }
 
@@ -1774,7 +1843,7 @@ $('#importFile').addEventListener('change', async e => {
     if (!obj || !Array.isArray(obj.items) || !Array.isArray(obj.accounts)) throw new Error('formato');
     if ((S.items.length || S.accounts.length) && !confirm(`Esto reemplaza lo que tienes ahora por el respaldo (${obj.items.length} pagos/ingresos, ${obj.accounts.length} cuentas). ¿Seguir?`)) return;
     delete obj.app; delete obj.exportedAt;
-    S = normalize(obj); S.settings.onboarded = true; save(); SEL = null; VIEW = 'home'; render(); toast('Respaldo importado');
+    S = normalize(obj); S.settings.onboarded = true; save(); SEL = null; VIEW = 'start'; render(); toast('Respaldo importado');
   } catch (err) { toast('Ese archivo no es un respaldo válido'); }
 });
 
@@ -1799,6 +1868,9 @@ document.addEventListener('click', e => {
       break;
     }
     case 'menu': openMenu(); break;
+    case 'goQ': HMODE = 'one'; SEL = null; go('home'); break;
+    case 'goNext': HMODE = 'next'; go('home'); break;
+    case 'quickGasto': gastoSheet(null, fromDay(today())); break;
     case 'authMode': AUTH.mode = d.m; AUTH.err = ''; render(); break;
     case 'authCancel': AUTH.migrate = false; AUTH.mode = 'login'; AUTH.err = ''; render(); break;
     case 'useLocal': localStorage.setItem(LOCAL_FLAG, '1'); AUTH.force = false; AUTH.err = ''; render(); break;
@@ -1827,7 +1899,7 @@ document.addEventListener('click', e => {
     case 'skipOb': S.settings.onboarded = true; if (!S.settings.planStart) alignPlanStart(); save(); render(); break;
     case 'wipe':
       if (confirm(SESSION ? '¿Borrar TODOS tus datos, también los de la nube? No se puede deshacer.' : '¿Borrar TODOS los datos de este celular? No se puede deshacer (salvo que tengas un respaldo).') && confirm('¿Seguro?')) {
-        localStorage.removeItem(dataKey()); S = clone(DEFAULT); if (SESSION) save(); SEL = null; VIEW = 'home'; render(); toast('Datos borrados');
+        localStorage.removeItem(dataKey()); S = clone(DEFAULT); if (SESSION) save(); SEL = null; VIEW = 'start'; render(); toast('Datos borrados');
       }
       break;
   }
