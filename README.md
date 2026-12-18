@@ -23,6 +23,6 @@ Para no perder nada: **Ajustes → Exportar** de vez en cuando (a Archivos / iCl
 ## Publicar gratis con GitHub Pages
 
 En el repositorio: **Settings → Pages → Deploy from a branch → `main` / `(root)`**.
-La dirección queda como `https://USUARIO.github.io/NOMBRE-DEL-REPO/`.
+La app está publicada en **https://programacuentas.github.io/** (repositorio `programacuentas/programacuentas.github.io`).
 
 Al cambiar `app.js` o `styles.css`, subir el número de versión en `index.html` (`?v=`) y en `sw.js` (`CACHE` y `FILES`) para que el celular reciba la actualización.
