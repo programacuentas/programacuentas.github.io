@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -573,6 +573,17 @@ const START_TILES = [
   ['view', 'cal', '📅', 'Calendario', 'Mes a mes'],
   ['view', 'accounts', '🏦', 'Mis cuentas', 'Saldos y movimientos'],
 ];
+/* Animación del emoji al entrar: unos 5 segundos contando plata y después quieto. Solo CSS, sin imágenes. */
+let ANIM_T0 = Date.now(), HIDDEN_AT = 0;
+const MONEY_FX = [['💵', -78, -58, -28, 0.9], ['💵', 80, -52, 24, 1.35], ['🪙', -60, 22, 0, 1.8], ['💵', -88, -16, -40, 2.2], ['🪙', 66, 26, 0, 2.6], ['💵', 76, -86, 34, 3.0], ['💸', 0, -100, 0, 3.4]];
+function heroEmoji() {
+  const em = S.profile.emoji;
+  if (!em) return `<button class="avatar xl" data-act="profile" aria-label="Elegir mi emoji">${avatarInner()}</button>`;
+  const el = (Date.now() - ANIM_T0) / 1000, play = el < 5.2;
+  return `<button class="hero-emo ${play ? 'play' : ''}" data-act="replayEmo" style="--d:${(-el).toFixed(2)}s" aria-label="Mi emoji">
+    <span class="he-face">${esc(em)}</span><span class="he-hold" aria-hidden="true">💵</span>
+    ${MONEY_FX.map(([m, x, y, r, t]) => `<span class="he-m" aria-hidden="true" style="--x:${x}px;--y:${y}px;--r:${r}deg;--s:${t}s">${m}</span>`).join('')}</button>`;
+}
 function vStart() {
   const t = today(), n = firstName(), h = new Date().getHours();
   const hi = (h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches');
@@ -592,7 +603,7 @@ function vStart() {
   return `
   ${appbar()}
   <div class="start-hero">
-    <button class="avatar xl" data-act="profile" aria-label="Mi perfil">${avatarInner()}</button>
+    ${heroEmoji()}
     <div class="sh-hi">${hi}${n ? ', ' + esc(n) : ''}</div>
     <div class="sh-date">${cap(longDate(t))}</div>
   </div>
@@ -990,7 +1001,7 @@ async function doAuth(f) {
     Object.assign(AUTH, { mode: 'login', force: false, migrate: false, busy: false, err: '', user: '' });
     INVITE = null;
     if (location.search) history.replaceState(null, '', location.pathname);
-    SEL = null; VIEW = 'start'; render(); window.scrollTo(0, 0); toast(welcome);
+    SEL = null; VIEW = 'start'; ANIM_T0 = Date.now(); render(); window.scrollTo(0, 0); toast(welcome);
   } catch (e) { fail(authMsg(e)); }
 }
 async function loadInvite(code) {
@@ -1869,6 +1880,7 @@ document.addEventListener('click', e => {
     }
     case 'menu': openMenu(); break;
     case 'goQ': HMODE = 'one'; SEL = null; go('home'); break;
+    case 'replayEmo': ANIM_T0 = Date.now(); render(); break;
     case 'goNext': HMODE = 'next'; go('home'); break;
     case 'quickGasto': gastoSheet(null, fromDay(today())); break;
     case 'authMode': AUTH.mode = d.m; AUTH.err = ''; render(); break;
@@ -1941,7 +1953,7 @@ document.addEventListener('submit', e => {
   save(); VIEW = 'plan'; render(); window.scrollTo(0, 0);
   toast('Ahora agrega tus pagos: renta, luz, teléfono…');
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); maybeBrief(); if (SESSION) pull(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { HIDDEN_AT = Date.now(); return; } if (HIDDEN_AT && Date.now() - HIDDEN_AT > 60000) ANIM_T0 = Date.now(); { render(); maybeBrief(); if (SESSION) pull(); } });
 window.addEventListener('online', () => { if (SESSION) (SYNC.dirty ? push().catch(syncErr) : pull()); });
 
 /* ---------- arranque ---------- */
@@ -1954,4 +1966,4 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 }
 render();
 if (SESSION) pull();
-setTimeout(maybeBrief, 500);
+setTimeout(maybeBrief, S.profile.emoji && VIEW === 'start' ? 5300 : 500); // que no tape la animación del emoji

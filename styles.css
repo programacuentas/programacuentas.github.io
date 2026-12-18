@@ -340,3 +340,19 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .ss-row b{color:var(--text)}
 .ss-next{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:14px}
 .start-tiles .tool{min-height:112px}
+
+/* ---------- v1.4.1: emoji animado contando plata ---------- */
+.hero-emo{position:relative;border:0;background:none;width:130px;height:112px;display:grid;place-items:center;padding:0;margin-bottom:2px;-webkit-user-select:none;user-select:none}
+.he-face{display:block;font-size:80px;line-height:1;filter:drop-shadow(0 8px 12px rgba(0,0,0,.16))}
+.he-hold,.he-m{position:absolute;opacity:0;pointer-events:none;line-height:1}
+.he-hold{font-size:32px;right:10px;bottom:8px;transform-origin:20% 90%}
+.he-m{font-size:24px;left:50%;top:50%;margin:-12px 0 0 -12px}
+.hero-emo.play .he-face{animation:hePop .6s cubic-bezier(.3,1.6,.5,1) calc(var(--d) + 0s) both,heCount .45s ease-in-out calc(var(--d) + .7s) 8}
+.hero-emo.play .he-hold{animation:heHoldVis 5s linear calc(var(--d) + 0s) both,heFlick .45s ease-in-out calc(var(--d) + .7s) 8}
+.hero-emo.play .he-m{animation:heFly 1.2s cubic-bezier(.2,.7,.3,1) calc(var(--d) + var(--s)) both}
+@keyframes hePop{0%{transform:scale(.2);opacity:0}100%{transform:scale(1);opacity:1}}
+@keyframes heCount{0%,100%{transform:rotate(0) translateY(0)}25%{transform:rotate(-7deg) translateY(-2px)}75%{transform:rotate(7deg) translateY(-2px)}}
+@keyframes heHoldVis{0%,13%{opacity:0}17%,84%{opacity:1}90%,100%{opacity:0}}
+@keyframes heFlick{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(22deg) translate(4px,-6px)}}
+@keyframes heFly{0%{opacity:0;transform:translate(26px,18px) scale(.4)}15%{opacity:1}100%{opacity:0;transform:translate(var(--x),var(--y)) rotate(var(--r)) scale(1.05)}}
+@media (prefers-reduced-motion:reduce){.hero-emo.play .he-face,.hero-emo.play .he-hold,.hero-emo.play .he-m{animation:none}.hero-emo .he-hold,.hero-emo .he-m{display:none}}
