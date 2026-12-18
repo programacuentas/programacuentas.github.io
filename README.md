@@ -16,10 +16,14 @@ App web (PWA) para llevar las cuentas personales por quincena, pensada para iPho
 - Monedas: USD, CAD, COP, MXN y EUR. Frecuencias: una vez, semanal, cada 2 semanas, dos veces al mes, mensual, cada 2 meses y anual.
 - Funciona sin internet.
 
-## Privacidad
+## Usuario, PIN y nube
 
-No hay servidor ni base de datos. Todo se guarda en el almacenamiento local del navegador del celular.
-Para no perder nada: **Ajustes → Exportar** de vez en cuando (a Archivos / iCloud Drive) e **Importar** para recuperar.
+- Cada persona entra con **su usuario y un PIN de 4 números** y ve sus cuentas desde cualquier celular.
+- Los datos se guardan en **Firebase (Firestore)** del proyecto `programacuentas`. Las reglas solo dejan que cada usuario lea y cambie lo suyo.
+- Para dejarle todo listo a alguien se crea una **invitación** (`?invitacion=código`) con sus datos; al abrirla, la persona elige su usuario y su PIN, y la invitación se vacía.
+- Se puede cambiar el PIN y cerrar sesión desde el perfil. Si se olvida el PIN no se puede recuperar desde la app.
+- También se puede usar **sin usuario**: entonces todo queda solo en el celular (con **Ajustes → Exportar** para respaldos).
+- La configuración de Firebase en `app.js` es pública por diseño; la seguridad está en las reglas de Firestore.
 
 ## Instalar en el iPhone
 

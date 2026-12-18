@@ -309,3 +309,11 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .bh-grid b{font-size:17px;color:#fff!important}
 .bh-note{margin-top:12px;font-size:14px;opacity:.95}
 .top .chip{align-self:center}
+
+/* ---------- v1.3: usuario, PIN y nube ---------- */
+.avatar{position:relative}
+.sdot{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;border:2px solid var(--bg);background:var(--accent)}
+.sdot.ok{background:#22c55e}
+.sdot.sync,.sdot.pending{background:var(--amber)}
+.sdot.offline{background:var(--faint)}
+.sdot.error{background:var(--red)}

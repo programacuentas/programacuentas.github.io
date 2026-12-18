@@ -1,9 +1,10 @@
 'use strict';
 /* Mis Cuentas — cuentas personales por quincena.
-   Todo se guarda en localStorage de este dispositivo. Nada sale a internet. */
+   Sin usuario, todo se guarda solo en este dispositivo (localStorage).
+   Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -127,12 +128,115 @@ function normalize(s) {
   n.goals.forEach(g => { g.log = g.log || []; });
   return n;
 }
+/* ---------- nube: Firebase con usuario + PIN ---------- */
+/* Configuración pública del proyecto de Firebase (no es secreta: la protección está en las reglas de Firestore).
+   Si está vacía, la app funciona solo en el celular, como antes. */
+const CLOUD = { apiKey: 'AIzaSyAyVDP6SmyeEqNFRcC78ZVSxUqNrmW8wBY', projectId: 'programacuentas' };
+const HAS_CLOUD = !!(CLOUD.apiKey && CLOUD.projectId);
+const SESS_KEY = 'mis-cuentas.sesion', LOCAL_FLAG = 'mis-cuentas.local', USER_DOMAIN = 'programacuentas.app';
+/* Firebase pide claves de 6+ caracteres: el PIN de 4 números se completa aquí, igual en todos los celulares. */
+const pinPass = (user, pin) => `mc:${user}:${pin}`;
+const PIN_RE = /^\d{4}$/;
+const normUser = u => String(u || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9._-]/g, '');
+let SESSION = null;
+try { SESSION = HAS_CLOUD ? JSON.parse(localStorage.getItem(SESS_KEY)) || null : null; } catch (e) { SESSION = null; }
+const dataKey = () => (SESSION ? KEY + ':' + SESSION.uid : KEY);
+const SYNC = { state: 'ok', timer: null, dirty: false, last: null };
+
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v) return normalize(s); } catch (e) { /* datos dañados: empezar de cero */ }
+  try { const s = JSON.parse(localStorage.getItem(dataKey())); if (s && s.v) return normalize(s); } catch (e) { /* datos dañados: empezar de cero */ }
   return clone(DEFAULT);
 }
 let S = load();
-function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+function saveLocal() { localStorage.setItem(dataKey(), JSON.stringify(S)); }
+function save() { S.updatedAt = Date.now(); saveLocal(); if (SESSION) schedulePush(); }
+
+async function authCall(path, body) {
+  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:${path}?key=${CLOUD.apiKey}`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP_' + r.status);
+  return j;
+}
+function setSession(user, j) {
+  SESSION = { user, uid: j.localId || (SESSION && SESSION.uid), idToken: j.idToken, refreshToken: j.refreshToken, exp: Date.now() + ((+j.expiresIn || 3600) - 120) * 1000 };
+  localStorage.setItem(SESS_KEY, JSON.stringify(SESSION));
+}
+async function idToken() {
+  if (SESSION.exp > Date.now()) return SESSION.idToken;
+  const r = await fetch(`https://securetoken.googleapis.com/v1/token?key=${CLOUD.apiKey}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(SESSION.refreshToken) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error((j.error && j.error.message) || 'TOKEN'); e.auth = r.status === 400 || r.status === 401 || r.status === 403; throw e; }
+  Object.assign(SESSION, { idToken: j.id_token, refreshToken: j.refresh_token, exp: Date.now() + ((+j.expires_in || 3600) - 120) * 1000 });
+  localStorage.setItem(SESS_KEY, JSON.stringify(SESSION));
+  return SESSION.idToken;
+}
+const docUrl = path => `https://firestore.googleapis.com/v1/projects/${CLOUD.projectId}/databases/(default)/documents/${path}?key=${CLOUD.apiKey}`;
+async function fsGet(path, auth = true) {
+  const r = await fetch(docUrl(path), { headers: auth ? { Authorization: 'Bearer ' + await idToken() } : {} });
+  if (r.status === 404) return null;
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error((j.error && j.error.status) || 'HTTP_' + r.status); e.auth = r.status === 401 || r.status === 403; throw e; }
+  const o = {};
+  for (const [k, v] of Object.entries(j.fields || {})) o[k] = 'integerValue' in v ? +v.integerValue : 'stringValue' in v ? v.stringValue : v.booleanValue;
+  return o;
+}
+async function fsSet(path, obj, auth = true) {
+  const fields = {};
+  for (const [k, v] of Object.entries(obj)) fields[k] = typeof v === 'number' ? { integerValue: String(Math.round(v)) } : { stringValue: String(v) };
+  const h = { 'Content-Type': 'application/json' };
+  if (auth) h.Authorization = 'Bearer ' + await idToken();
+  const r = await fetch(docUrl(path), { method: 'PATCH', headers: h, body: JSON.stringify({ fields }) });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); const e = new Error((j.error && j.error.status) || 'HTTP_' + r.status); e.auth = r.status === 401 || r.status === 403; throw e; }
+}
+function setSync(st) {
+  SYNC.state = st;
+  if (st === 'ok') SYNC.last = Date.now();
+  document.querySelectorAll('.sdot').forEach(d => { d.className = 'sdot ' + st; });
+  const t = document.getElementById('syncTxt'); if (t) t.textContent = syncText();
+}
+function syncText() {
+  return { ok: 'Guardado en la nube', sync: 'Sincronizando…', pending: 'Guardando…', offline: 'Sin internet: se sube cuando vuelva la conexión', error: 'No se pudo sincronizar' }[SYNC.state] || '';
+}
+async function push() {
+  if (!SESSION) return;
+  clearTimeout(SYNC.timer);
+  setSync('pending');
+  await fsSet('billeteras/' + SESSION.uid, { data: JSON.stringify(S), updatedAt: S.updatedAt || Date.now(), user: SESSION.user });
+  SYNC.dirty = false;
+  setSync('ok');
+}
+function schedulePush() {
+  SYNC.dirty = true; setSync('pending');
+  clearTimeout(SYNC.timer);
+  SYNC.timer = setTimeout(() => push().catch(syncErr), 1200);
+}
+/* Trae lo de la nube; gana la versión más reciente (la del celular o la de la nube). */
+async function pull() {
+  if (!SESSION) return;
+  setSync('sync');
+  try {
+    const d = await fsGet('billeteras/' + SESSION.uid);
+    const remote = d ? +d.updatedAt || 0 : 0, local = S.updatedAt || 0;
+    if (d && d.data && remote > local) {
+      S = normalize(JSON.parse(d.data)); S.updatedAt = remote; saveLocal(); render();
+      setSync('ok');
+    } else if (!d || local > remote || SYNC.dirty) await push();
+    else setSync('ok');
+  } catch (e) { syncErr(e); }
+}
+function syncErr(e) {
+  if (e && e.auth) { setSync('error'); toast('Tu sesión venció: vuelve a entrar con tu usuario y PIN'); endSession(true); return; }
+  setSync(navigator.onLine === false || e instanceof TypeError ? 'offline' : 'error');
+}
+function endSession(keepData) {
+  if (!keepData) localStorage.removeItem(dataKey());
+  localStorage.removeItem(SESS_KEY);
+  SESSION = null; S = clone(DEFAULT); SYNC.dirty = false;
+  AUTH.mode = 'login'; AUTH.force = true; VIEW = 'home'; SEL = null; render();
+}
 
 /* ---------- recurrencias ---------- */
 function occurrences(item, from, to) {
@@ -433,17 +537,17 @@ function appbar(back) {
   return `<div class="appbar">
     ${back ? `<button class="icon-btn" data-act="view" data-view="${back}" aria-label="Volver">${chev('l')}</button>` : `<button class="icon-btn" data-act="menu" aria-label="Abrir menú">${menuSvg}</button>`}
     <button class="brand" data-act="view" data-view="home"><img src="icons/icon.svg" alt=""><span>Mis Cuentas</span></button>
-    <button class="avatar" data-act="profile" aria-label="Mi perfil">${n ? esc(initials(n)) : userSvg}</button></div>`;
+    <button class="avatar" data-act="profile" aria-label="Mi perfil">${n ? esc(initials(n)) : userSvg}${SESSION ? `<i class="sdot ${SYNC.state}"></i>` : ''}</button></div>`;
 }
 
 function render() {
   PLAN = computePlan();
-  const ob = needsOnboarding();
+  const auth = needsAuth(), ob = auth || needsOnboarding();
   $('#tabs').hidden = ob;
   $('#fab').hidden = ob || !FAB_VIEWS.includes(VIEW);
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === TAB_OF[VIEW]));
   const V = { home: vHome, cal: vCal, plan: vPlan, accounts: vAccounts, tools: vTools, goals: vGoals, cats: vCats, transport: vTransport, credits: vCredits, subs: vSubs, settings: vSettings };
-  main.innerHTML = ob ? vOnboard() : (V[VIEW] || vHome)();
+  main.innerHTML = auth ? vAuth() : ob ? vOnboard() : (V[VIEW] || vHome)();
 }
 
 function currentIndex() { const t = today(); return Math.max(0, PLAN.findIndex(p => t >= p.start && t <= p.end)); }
@@ -631,7 +735,7 @@ function briefSheet(i) {
   });
 }
 function maybeBrief() {
-  if (needsOnboarding() || document.querySelector('.sheet-wrap') || !S.items.some(i => i.kind === 'out')) return;
+  if (needsAuth() || needsOnboarding() || document.querySelector('.sheet-wrap') || !S.items.some(i => i.kind === 'out')) return;
   const cur = currentIndex(), p = PLAN[cur]; if (!p) return;
   const k = fromDay(p.start);
   if (S.settings.briefSeen === k) return;
@@ -736,7 +840,8 @@ function vSettings() {
 
   <div class="sec"><span>Respaldo</span></div>
   <div class="group" style="padding:14px">
-    <div style="font-size:15px">Los datos se guardan <b>solo en este celular</b>. Si borras la app o el historial de Safari se pierden, así que exporta una copia de vez en cuando (a Archivos, iCloud Drive, correo…).</div>
+    <div style="font-size:15px">${SESSION ? `Tus datos se guardan <b>en la nube</b> con tu usuario <b>${esc(SESSION.user)}</b> y en este celular. Si quieres, también puedes guardar una copia aparte.`
+      : 'Los datos se guardan <b>solo en este celular</b>. Si borras la app o el historial de Safari se pierden, así que exporta una copia de vez en cuando (a Archivos, iCloud Drive, correo…).'}</div>
     <div class="hint" style="margin:8px 0 0">${lb ? 'Último respaldo: ' + fd(toDay(lb)) : 'Todavía no has hecho respaldo.'}</div>
     <div class="btn-row"><button class="btn soft" data-act="export">Exportar</button><button class="btn" data-act="import">Importar</button></div>
   </div>
@@ -748,7 +853,127 @@ function vSettings() {
 
   <div class="sec"><span>Borrar</span></div>
   <button class="btn danger block" data-act="wipe">Borrar todos los datos</button>
-  <p class="foot">Mis Cuentas ${VERSION} · Sin servidor, sin cuentas, sin anuncios.</p>`;
+  <p class="foot">Mis Cuentas ${VERSION}${SESSION ? ' · Usuario ' + esc(SESSION.user) : ' · Solo en este celular'} · Sin anuncios.</p>`;
+}
+
+/* ---------- entrar: usuario + PIN, o invitación ya configurada ---------- */
+const AUTH = { mode: 'login', force: false, migrate: false, busy: false, err: '', user: '' };
+let INVITE = null;
+const localOnly = () => localStorage.getItem(LOCAL_FLAG) === '1' || localStorage.getItem(KEY) != null;
+const needsAuth = () => HAS_CLOUD && !SESSION && (AUTH.force || AUTH.migrate || !localOnly());
+function authMsg(e) {
+  const m = String((e && e.message) || '');
+  if (/EMAIL_EXISTS/.test(m)) return 'Ese usuario ya existe. Elige otro, o entra con tu PIN.';
+  if (/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND|INVALID_EMAIL/.test(m)) return 'Usuario o PIN incorrecto.';
+  if (/TOO_MANY_ATTEMPTS/.test(m)) return 'Demasiados intentos. Espera unos minutos y vuelve a intentar.';
+  if (/WEAK_PASSWORD/.test(m)) return 'El PIN debe tener 4 números.';
+  if (/OPERATION_NOT_ALLOWED|CONFIGURATION_NOT_FOUND/.test(m)) return 'Falta activar “Correo y contraseña” en Firebase.';
+  if (e instanceof TypeError || /fetch|network|load failed/i.test(m)) return 'Sin conexión: necesitas internet para entrar.';
+  return 'No se pudo (' + m + ').';
+}
+const pinInput = (name, ac, ph = '4 números') => `<input name="${name}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="${ac}" placeholder="${ph}">`;
+function vAuth() {
+  if (INVITE && INVITE.loading) return `<div class="welcome" style="padding-top:80px"><div class="logo-wrap"><img class="logo" src="icons/icon.svg" alt=""></div><h1>Mis Cuentas</h1><p>Abriendo tu invitación…</p></div>`;
+  const inv = INVITE && INVITE.data ? INVITE : null;
+  const signup = !!inv || AUTH.mode === 'signup';
+  const note = INVITE && INVITE.claimed ? 'Esta invitación ya se usó. Entra con el usuario y el PIN que elegiste.'
+    : INVITE && INVITE.missing ? 'No encontré esa invitación. Revisa que el link esté completo.' : '';
+  const intro = inv ? 'Tus cuentas ya están listas. Elige un usuario y un PIN de 4 números: con ellos entras desde cualquier celular.'
+    : AUTH.migrate ? 'Crea tu usuario y lo que tienes en este celular se guarda en la nube.'
+    : signup ? 'Crea tu usuario y un PIN de 4 números para entrar desde cualquier celular.' : 'Entra con tu usuario y tu PIN.';
+  return `
+  <div class="welcome"><div class="logo-wrap"><img class="logo" src="icons/icon.svg" alt=""></div>
+    <h1>${inv && inv.name ? `¡Hola, ${esc(inv.name)}!` : 'Mis Cuentas'}</h1><p>${intro}</p></div>
+  ${note ? `<div class="note warn"><span>ℹ️</span><span>${note}</span></div>` : ''}
+  <form id="auth" autocomplete="on" novalidate>
+    <div class="group" style="margin-top:18px">
+      <label class="field"><span>Usuario</span><input name="user" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" value="${esc(AUTH.user || (inv ? normUser(String(inv.name).split(' ')[0]) : ''))}" placeholder="tu nombre"></label>
+      <label class="field"><span>PIN</span>${pinInput('pin', signup ? 'new-password' : 'current-password')}</label>
+      ${signup ? `<label class="field"><span>Repite el PIN</span>${pinInput('pin2', 'new-password')}</label>` : ''}
+    </div>
+    ${AUTH.err ? `<p class="hint" style="color:var(--red);font-weight:600">${esc(AUTH.err)}</p>` : ''}
+    <button class="btn primary block" type="submit" ${AUTH.busy ? 'disabled' : ''} style="margin-top:16px">${AUTH.busy ? 'Un momento…' : signup ? 'Crear mi usuario' : 'Entrar'}</button>
+    ${inv ? '' : `<button class="btn block" type="button" data-act="authMode" data-m="${signup ? 'login' : 'signup'}">${signup ? 'Ya tengo usuario: entrar' : 'Crear un usuario nuevo'}</button>`}
+    ${AUTH.migrate ? `<button class="link" type="button" data-act="authCancel" style="display:block;margin:14px auto 0">Cancelar</button>`
+      : inv ? '' : `<button class="link" type="button" data-act="useLocal" style="display:block;margin:14px auto 0">Usar sin usuario (solo en este celular)</button>`}
+  </form>
+  <p class="hint" style="text-align:center;margin-top:18px">Anota tu PIN en un lugar seguro: si se te olvida, no se puede recuperar desde la app.</p>`;
+}
+async function doAuth(f) {
+  const raw = fv(f, 'user').trim(), user = normUser(raw), pin = fv(f, 'pin');
+  const inv = INVITE && INVITE.data ? INVITE : null, signup = !!inv || AUTH.mode === 'signup';
+  AUTH.user = raw;
+  const fail = m => { AUTH.err = m; AUTH.busy = false; render(); };
+  if (user.length < 3) return fail('El usuario necesita al menos 3 letras o números (sin espacios).');
+  if (!PIN_RE.test(pin)) return fail('El PIN debe tener exactamente 4 números.');
+  if (signup && pin !== fv(f, 'pin2')) return fail('Los dos PIN no son iguales.');
+  AUTH.busy = true; AUTH.err = ''; render();
+  const prev = S;
+  try {
+    const j = await authCall(signup ? 'signUp' : 'signInWithPassword', { email: user + '@' + USER_DOMAIN, password: pinPass(user, pin), returnSecureToken: true });
+    setSession(user, j);
+    if (signup) {
+      S = inv ? normalize(JSON.parse(inv.data)) : AUTH.migrate ? prev : clone(DEFAULT);
+      if (inv) S.settings.onboarded = true;
+      S.updatedAt = Date.now(); saveLocal();
+      await push().catch(syncErr);
+      if (inv) await fsSet('invitaciones/' + inv.code, { name: inv.name || '', claimedBy: SESSION.uid }).catch(() => {});
+      if (AUTH.migrate) { localStorage.removeItem(KEY); localStorage.removeItem(LOCAL_FLAG); }
+    } else {
+      S = load();
+      await pull();
+    }
+    const welcome = signup ? `¡Listo, ${esc(user)}! Tu usuario quedó creado` : `¡Hola de nuevo!`;
+    Object.assign(AUTH, { mode: 'login', force: false, migrate: false, busy: false, err: '', user: '' });
+    INVITE = null;
+    if (location.search) history.replaceState(null, '', location.pathname);
+    SEL = null; VIEW = 'home'; render(); window.scrollTo(0, 0); toast(welcome);
+  } catch (e) { fail(authMsg(e)); }
+}
+async function loadInvite(code) {
+  INVITE = { code, loading: true }; render();
+  try {
+    const d = await fsGet('invitaciones/' + code, false);
+    INVITE = !d ? { code, missing: true } : d.claimedBy ? { code, claimed: true } : { code, name: d.name || '', data: d.data };
+  } catch (e) { INVITE = { code, error: true }; AUTH.err = 'Sin conexión: abre el link cuando tengas internet.'; }
+  if (!INVITE.data) AUTH.mode = 'login';
+  render();
+}
+function pinSheet() {
+  let closeIt = null;
+  openSheet('Cambiar PIN', `
+    <div class="group">
+      <label class="field"><span>PIN actual</span>${pinInput('cur', 'current-password')}</label>
+      <label class="field"><span>PIN nuevo</span>${pinInput('nu', 'new-password')}</label>
+      <label class="field"><span>Repite el nuevo</span>${pinInput('nu2', 'new-password')}</label>
+    </div>
+    <p class="hint">Necesitas internet para cambiarlo. En tus otros celulares tendrás que entrar con el PIN nuevo.</p>`,
+  {
+    submitLabel: 'Cambiar',
+    onMount(f, close) { closeIt = close; },
+    onSubmit(f) {
+      const cur = fv(f, 'cur'), nu = fv(f, 'nu');
+      if (!PIN_RE.test(nu)) { toast('El PIN nuevo debe tener 4 números'); return false; }
+      if (nu !== fv(f, 'nu2')) { toast('Los dos PIN nuevos no son iguales'); return false; }
+      (async () => {
+        try {
+          const j = await authCall('signInWithPassword', { email: SESSION.user + '@' + USER_DOMAIN, password: pinPass(SESSION.user, cur), returnSecureToken: true });
+          const k = await authCall('update', { idToken: j.idToken, password: pinPass(SESSION.user, nu), returnSecureToken: true });
+          setSession(SESSION.user, { localId: k.localId || j.localId, idToken: k.idToken, refreshToken: k.refreshToken, expiresIn: k.expiresIn });
+          closeIt(); toast('PIN cambiado');
+        } catch (e) { toast(/incorrecto/.test(authMsg(e)) ? 'El PIN actual no es correcto' : authMsg(e)); }
+      })();
+      return false;
+    },
+  });
+}
+async function signOut() {
+  if (SYNC.dirty) {
+    try { await push(); } catch (e) {
+      if (!confirm('Hay cambios que todavía no se subieron a la nube (no hay internet). Si sales ahora se pierden. ¿Salir igual?')) return;
+    }
+  }
+  endSession(false); toast('Sesión cerrada');
 }
 
 function vOnboard() {
@@ -1162,9 +1387,26 @@ function profileSheet() {
   openSheet('Mi perfil', `
     <div class="prof-hero"><span class="avatar xl" id="pav">${S.profile.name ? esc(initials(S.profile.name)) : userSvg}</span></div>
     <div class="group"><label class="field"><span>Nombre</span><input name="name" value="${esc(S.profile.name)}" placeholder="¿Cómo te llamas?" autocomplete="given-name"></label></div>
-    <p class="hint">Solo se usa para saludarte. Se guarda en este celular, igual que todo lo demás.</p>`,
+    <p class="hint">Solo se usa para saludarte.</p>
+    ${SESSION ? `<div class="sec"><span>Mi usuario</span></div>
+    <div class="group">
+      <div class="field"><span>Usuario</span><b style="flex:1;text-align:right">${esc(SESSION.user)}</b></div>
+      <div class="field"><span>Nube</span><span id="syncTxt" style="flex:1;text-align:right;font-size:14px">${syncText()}</span></div>
+    </div>
+    <div class="btn-row"><button type="button" class="btn soft" data-sa="pin">Cambiar PIN</button><button type="button" class="btn" data-sa="out">Cerrar sesión</button></div>`
+    : HAS_CLOUD ? `<div class="sec"><span>Guardar en la nube</span></div>
+    <button type="button" class="choice" data-sa="migrate"><span class="emo">☁️</span><span><b>Crear usuario y PIN</b><small>Tus datos se guardan en la nube y puedes entrar desde cualquier celular.</small></span></button>` : ''}`,
   {
-    onMount(f) { f.elements.name.addEventListener('input', () => { const v = f.elements.name.value; $('#pav', f).innerHTML = v.trim() ? esc(initials(v)) : userSvg; }); },
+    onMount(f, close) {
+      f.elements.name.addEventListener('input', () => { const v = f.elements.name.value; $('#pav', f).innerHTML = v.trim() ? esc(initials(v)) : userSvg; });
+      f.addEventListener('click', e => {
+        const b = e.target.closest('[data-sa]'); if (!b) return;
+        close();
+        if (b.dataset.sa === 'pin') setTimeout(pinSheet, 200);
+        if (b.dataset.sa === 'out') setTimeout(() => { if (confirm('¿Cerrar sesión en este celular? Tus datos quedan guardados en la nube.')) signOut(); }, 200);
+        if (b.dataset.sa === 'migrate') { AUTH.migrate = true; AUTH.mode = 'signup'; render(); window.scrollTo(0, 0); }
+      });
+    },
     onSubmit(f) { S.profile.name = fv(f, 'name').trim(); save(); render(); toast(S.profile.name ? `¡Hola, ${firstName()}!` : 'Listo'); },
   });
 }
@@ -1557,6 +1799,9 @@ document.addEventListener('click', e => {
       break;
     }
     case 'menu': openMenu(); break;
+    case 'authMode': AUTH.mode = d.m; AUTH.err = ''; render(); break;
+    case 'authCancel': AUTH.migrate = false; AUTH.mode = 'login'; AUTH.err = ''; render(); break;
+    case 'useLocal': localStorage.setItem(LOCAL_FLAG, '1'); AUTH.force = false; AUTH.err = ''; render(); break;
     case 'hmode': HMODE = d.m; render(); window.scrollTo(0, 0); break;
     case 'openP': SEL = +d.i; HMODE = 'one'; render(); window.scrollTo(0, 0); break;
     case 'brief': briefSheet(+d.i); break;
@@ -1581,8 +1826,8 @@ document.addEventListener('click', e => {
     case 'import': $('#importFile').click(); break;
     case 'skipOb': S.settings.onboarded = true; if (!S.settings.planStart) alignPlanStart(); save(); render(); break;
     case 'wipe':
-      if (confirm('¿Borrar TODOS los datos de este celular? No se puede deshacer (salvo que tengas un respaldo).') && confirm('¿Seguro?')) {
-        localStorage.removeItem(KEY); S = clone(DEFAULT); SEL = null; VIEW = 'home'; render(); toast('Datos borrados');
+      if (confirm(SESSION ? '¿Borrar TODOS tus datos, también los de la nube? No se puede deshacer.' : '¿Borrar TODOS los datos de este celular? No se puede deshacer (salvo que tengas un respaldo).') && confirm('¿Seguro?')) {
+        localStorage.removeItem(dataKey()); S = clone(DEFAULT); if (SESSION) save(); SEL = null; VIEW = 'home'; render(); toast('Datos borrados');
       }
       break;
   }
@@ -1602,6 +1847,7 @@ document.addEventListener('change', e => {
   save(); render();
 });
 document.addEventListener('submit', e => {
+  if (e.target.id === 'auth') { e.preventDefault(); if (!AUTH.busy) doAuth(e.target); return; }
   if (e.target.id !== 'ob') return;
   e.preventDefault();
   const f = e.target, amount = num(fv(f, 'amount')), type = fv(f, 'type'), date = fv(f, 'date') || fromDay(today());
@@ -1623,10 +1869,17 @@ document.addEventListener('submit', e => {
   save(); VIEW = 'plan'; render(); window.scrollTo(0, 0);
   toast('Ahora agrega tus pagos: renta, luz, teléfono…');
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); maybeBrief(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); maybeBrief(); if (SESSION) pull(); } });
+window.addEventListener('online', () => { if (SESSION) (SYNC.dirty ? push().catch(syncErr) : pull()); });
 
 /* ---------- arranque ---------- */
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+{
+  const inv = new URLSearchParams(location.search).get('invitacion');
+  if (HAS_CLOUD && inv && !SESSION) { AUTH.force = true; loadInvite(inv); }
+  else if (inv && SESSION) { history.replaceState(null, '', location.pathname); setTimeout(() => toast('Ya tienes una sesión abierta. Para usar esa invitación, cierra sesión primero.'), 600); }
+}
 render();
+if (SESSION) pull();
 setTimeout(maybeBrief, 500);
