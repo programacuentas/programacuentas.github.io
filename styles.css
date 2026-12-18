@@ -308,9 +308,4 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .bh-grid small{display:block;font-size:12px;opacity:.85}
 .bh-grid b{font-size:17px;color:#fff!important}
 .bh-note{margin-top:12px;font-size:14px;opacity:.95}
-.paste{width:100%;margin-top:12px;border:0;border-radius:var(--r);background:var(--card);padding:12px 14px;font-size:15px;resize:vertical;outline:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.ex{display:grid;grid-template-columns:1.3fr .8fr 1.1fr 1fr 1fr;gap:1px;margin:10px 0 2px;background:var(--line);border-radius:8px;overflow:hidden;font-size:11px}
-.ex span{background:var(--card2);padding:4px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ex span:nth-child(-n+5){font-weight:700;background:var(--accent-soft);color:var(--accent)}
 .top .chip{align-self:center}
-.paste{white-space:pre;overflow-wrap:normal;overflow-x:auto;tab-size:4}

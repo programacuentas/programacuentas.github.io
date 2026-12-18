@@ -3,7 +3,7 @@
    Todo se guarda en localStorage de este dispositivo. Nada sale a internet. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -662,7 +662,7 @@ function vPlan() {
     <div class="list">${g.list.sort(sortByNext).map(row).join('')}</div>`).join('');
   return `
   ${appbar()}
-  <div class="top"><h1>Pagos</h1><button class="chip" data-act="importX">📥 Desde Excel</button></div>
+  <div class="top"><h1>Pagos</h1></div>
   <div class="card hero">
     <div class="lbl">Promedio al mes</div>
     <div class="stats" style="grid-template-columns:1fr 1fr 1fr;margin-top:8px">
@@ -677,7 +677,6 @@ function vPlan() {
   <div class="sec big-sec"><span>Pagos que se repiten</span></div>
   ${recHtml || `<div class="list"><div class="empty">Renta, luz, teléfono, carro, créditos, suscripciones…</div></div>`}
   <button class="btn soft block" data-act="newItem" data-kind="out">＋ Agregar pago que se repite</button>
-  ${rec.length < 4 ? `<button class="note" data-act="importX"><span>📥</span><span>¿Ya tienes tus pagos en un Excel? <b>Cópialos y pégalos aquí</b> para no escribirlos uno por uno.</span></button>` : ''}
   <div class="sec"><span>Pagos de una sola vez</span></div>
   <div class="list">${onceNext.length ? onceNext.map(row).join('') : `<div class="empty">Ninguno pendiente</div>`}
     <button class="row" data-act="newItem" data-kind="out" data-once="1"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar pago único</div></span></button></div>
@@ -741,7 +740,6 @@ function vSettings() {
     <div class="hint" style="margin:8px 0 0">${lb ? 'Último respaldo: ' + fd(toDay(lb)) : 'Todavía no has hecho respaldo.'}</div>
     <div class="btn-row"><button class="btn soft" data-act="export">Exportar</button><button class="btn" data-act="import">Importar</button></div>
   </div>
-  <button class="btn block" data-act="importX">📥 Cargar pagos desde Excel</button>
 
   <div class="sec"><span>Instalar en el iPhone</span></div>
   <div class="group" style="padding:14px 14px 10px">
@@ -1512,198 +1510,6 @@ function txSheet(tx) {
   });
 }
 
-/* ---------- cargar pagos desde Excel (pegar o CSV) ---------- */
-const norm = x => String(x ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-const GUESS = [
-  [/seguro.*(carro|auto|coche|vehic)|assurance auto|car insurance/, 'Transporte', 'Seguro del carro'],
-  [/(pago|cuota|prestamo|financ).*(carro|auto|coche|vehic)|car (loan|payment)/, 'Créditos', 'Préstamo del carro'],
-  [/renta|alquiler|arriendo|hipoteca|loyer|\brent\b|mortgage/, 'Casa', 'Renta o hipoteca'],
-  [/hydro|hidro|\bluz\b|electric|energia/, 'Casa', 'Luz'],
-  [/\bagua\b|water/, 'Casa', 'Agua'],
-  [/energir|gas natural|\bgas\b/, 'Casa', 'Gas'],
-  [/internet|videotron|\bbell\b|rogers|cogeco|\btv\b|cable|wifi/, 'Casa', 'Internet y TV'],
-  [/celular|telefono|movil|phone|koodo|\bfido\b|virgin|telus|freedom|\bpublic mobile/, 'Casa', 'Celular'],
-  [/netflix|disney|prime video|amazon prime|\bhbo\b|\bmax\b|crave|youtube|apple tv|paramount|streaming/, 'Suscripciones', 'Streaming'],
-  [/spotify|apple music|deezer|musica|music/, 'Suscripciones', 'Música'],
-  [/icloud|google one|dropbox|microsoft|office 365|chatgpt|claude|adobe/, 'Suscripciones', 'Apps y nube'],
-  [/gym|gimnasio|energie cardio|goodlife|fitness/, 'Suscripciones', 'Gimnasio'],
-  [/visa|mastercard|amex|american express|tarjeta|credit card/, 'Créditos', 'Tarjeta de crédito'],
-  [/estudiant|student/, 'Créditos', 'Préstamo estudiantil'],
-  [/prestamo|loan|credito/, 'Créditos', 'Préstamo personal'],
-  [/seguro|assurance|insurance/, 'Seguros', 'Otro'],
-  [/gasolina|essence|nafta|combustible/, 'Transporte', 'Gasolina'],
-  [/\bstm\b|\bopus\b|\bbus\b|transporte publico/, 'Transporte', 'Transporte público'],
-  [/guarderia|daycare|garderie|colegio|escuela|matricula/, 'Educación', 'Colegiatura'],
-  [/mercado|supermercado|grocer|epicerie/, 'Comida', 'Mercado'],
-  [/envio|remesa|western union|remitly/, 'Envíos de dinero', ''],
-  [/salario|sueldo|nomina|paycheck|\bpaie\b/, '__in', 'Salario'],
-];
-function guessCat(name) { const n = norm(name); for (const [re, c, sb] of GUESS) if (re.test(n)) return [c, sb]; return null; }
-function matchCat(cell) {
-  const n = norm(cell); if (!n) return null;
-  for (const [c, , subs] of CATS) {
-    if (norm(c) === n) return [c, ''];
-    for (const sb of subs) if (norm(sb) === n) return [c, sb];
-  }
-  for (const [c] of CATS) if (n.startsWith(norm(c).slice(0, 5))) return [c, ''];
-  const old = Object.keys(OLD_CAT).find(k => norm(k) === n);
-  return old ? OLD_CAT[old] : null;
-}
-function parseFreq(x) {
-  const n = norm(x);
-  if (!n) return null;
-  if (/una vez|unico|solo|once|one time/.test(n)) return 'once';
-  if (/bimestr|bimensual|cada (2|dos) mes|2 meses|every (2|two) months|bimonthly/.test(n)) return 'bimonthly';
-  if (/bisemanal|catorcenal|cada (2|dos) semanas|biweekly|every (2|two) weeks/.test(n)) return 'biweekly';
-  if (/quincenal|dos veces al mes|2 veces al mes|semimonthly|1 y 15|15 y 30/.test(n)) return 'semimonthly';
-  if (/semanal|cada semana|weekly/.test(n)) return 'weekly';
-  if (/anual|cada ano|yearly|annual/.test(n)) return 'yearly';
-  if (/mensual|cada mes|monthly|\bmes\b/.test(n)) return 'monthly';
-  return false;
-}
-/* Devuelve {day} o {date} a partir de "15", "2026-12-15", "15/12/2026", un número de fecha de Excel… */
-function parseWhen(x) {
-  const s = String(x ?? '').trim(); if (!s) return null;
-  let m;
-  if (/^\d{1,2}$/.test(s)) { const d = +s; return d >= 1 && d <= 31 ? { day: d } : null; }
-  if ((m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/))) return { date: fromDay(dayOf(+m[1], +m[2], +m[3])) };
-  if ((m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/))) {
-    let a = +m[1], b = +m[2], y = +m[3]; if (y < 100) y += 2000;
-    const [d, mo] = b > 12 ? [b, a] : [a, b];
-    if (mo < 1 || mo > 12) return null;
-    return { date: fromDay(dayOf(y, mo, Math.min(d, dim(y, mo)))) };
-  }
-  if (/^\d{5}$/.test(s)) return { date: fromDay(dayOf(1899, 12, 30) + +s) };
-  if ((m = norm(s).match(/(?:dia\s*)?(\d{1,2})\b/))) { const d = +m[1]; if (d >= 1 && d <= 31) return { day: d }; }
-  return null;
-}
-function splitTable(text) {
-  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').filter(l => l.trim());
-  if (!lines.length) return [];
-  const delim = lines.some(l => l.includes('\t')) ? '\t' : (lines[0].split(';').length > lines[0].split(',').length ? ';' : ',');
-  return lines.map(line => {
-    if (delim === '\t') return line.split('\t').map(c => c.trim());
-    const out = []; let cur = '', q = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
-      else if (ch === '"') q = true; else if (ch === delim) { out.push(cur.trim()); cur = ''; } else cur += ch;
-    }
-    out.push(cur.trim());
-    return out;
-  });
-}
-const HEAD = {
-  type: /^tipo|^clase/, sub: /subcat/, cat: /categ/, name: /nombre|concepto|descrip|detalle|^pago$|^gasto$|^item/,
-  amount: /monto|valor|cantidad|importe|precio|costo|total|^\$/, freq: /frecuen|periodic|cada|repite/,
-  when: /^dia|fecha|vence|vencim|cuando/, count: /cuotas|num.*pagos|pagos restantes|plazo/,
-};
-function parseImport(text) {
-  const rows = splitTable(text);
-  if (!rows.length) return [];
-  let cols = null;
-  const h = rows[0].map(norm);
-  if (h.some(c => /nombre|concepto|monto|valor|frecuen|categ|fecha|^dia/.test(c))) {
-    cols = {};
-    h.forEach((c, i) => { for (const [k, re] of Object.entries(HEAD)) if (cols[k] == null && re.test(c)) { cols[k] = i; break; } });
-    rows.shift();
-  } else cols = { name: 0, amount: 1, freq: 2, when: 3, cat: 4, sub: 5 };
-  const cur = PLAN[currentIndex()], base = cur ? cur.start : today();
-  const get = (r, k) => (cols[k] != null ? r[cols[k]] : '') || '';
-  return rows.map(r => {
-    const name = get(r, 'name').trim(), amount = Math.abs(num(get(r, 'amount')));
-    const out = { name, amount, warn: [], err: '' };
-    if (!name) out.err = 'Falta el nombre';
-    else if (!(amount > 0)) out.err = 'Falta el monto';
-    let type = parseFreq(get(r, 'freq'));
-    if (type === false) { out.warn.push(`No entendí “${get(r, 'freq')}”: lo puse mensual`); type = 'monthly'; }
-    if (type == null) type = 'monthly';
-    const when = parseWhen(get(r, 'when'));
-    const rec = { type, date: fromDay(base), day: null, days: null, end: null, count: null };
-    if (when && when.date) rec.date = when.date;
-    if (type === 'monthly' || type === 'bimonthly') rec.day = when ? (when.day || parts(toDay(when.date)).d) : 1;
-    if (type === 'semimonthly') rec.days = [1, 15];
-    if (when && when.day && !['monthly', 'bimonthly'].includes(type)) {
-      let d = base; while (parts(d).d !== when.day && d < base + 62) d++;
-      rec.date = fromDay(d);
-    }
-    if (!when && type !== 'semimonthly') out.warn.push(type === 'monthly' || type === 'bimonthly' ? 'Sin día: lo puse el 1' : 'Sin fecha: lo puse desde hoy');
-    const cnt = parseInt(get(r, 'count'), 10); if (cnt > 0 && type !== 'once') rec.count = cnt;
-    const t = norm(get(r, 'type'));
-    let kind = /ingreso|entrada|income|salario|sueldo/.test(t) ? 'in' : 'out';
-    let cat = matchCat(get(r, 'cat')), sub = '';
-    const g = guessCat(name);
-    if (!t && g && g[0] === '__in') kind = 'in';
-    if (kind === 'in') { cat = ['Salario', '']; }
-    else {
-      if (!cat && g && g[0] !== '__in') cat = g;
-      if (!cat) cat = ['Otros', ''];
-      sub = cat[1] || '';
-      const sc = get(r, 'sub'); if (sc && (SUBS[cat[0]] || []).some(x => norm(x) === norm(sc))) sub = SUBS[cat[0]].find(x => norm(x) === norm(sc));
-      if (!sub && g && g[0] === cat[0]) sub = g[1];
-    }
-    out.dup = S.items.some(i => norm(i.name) === norm(name) && Math.abs(i.amount - amount) < 0.01);
-    out.item = { kind, name, amount, category: cat[0], sub: kind === 'out' ? sub : '', accountId: (S.accounts[0] || {}).id || null, rec,
-      flexible: kind === 'out' && ['monthly', 'bimonthly', 'yearly'].includes(type) && amount >= 100, primary: false, notes: '' };
-    return out;
-  });
-}
-function importRowsHtml(list) {
-  if (!list.length) return '';
-  const ok = list.filter(x => !x.err && !x.dup).length;
-  return `<div class="sec"><span>Vista previa</span><span>${ok} para agregar</span></div><div class="list">${list.map(x => {
-    const it = x.item;
-    const sub = x.err ? `<span style="color:var(--red)">${x.err}: no se agrega</span>` : x.dup ? 'Ya lo tienes: no se agrega' :
-      `${it.kind === 'in' ? 'Ingreso' : esc(catLabel(it.category, it.sub))} · ${recText(it)}${x.warn.length ? `<br><span style="color:var(--amber)">${x.warn.map(esc).join(' · ')}</span>` : ''}`;
-    return `<div class="row ${x.err || x.dup ? 'skip' : ''}"><span class="emo">${it.kind === 'in' ? '💵' : emo(it.category, it.sub)}</span>
-      <span class="grow"><div class="t">${esc(x.name || '—')}</div><div class="s">${sub}</div></span><span class="a num ${it.kind === 'in' ? 'in' : ''}">${x.amount ? money(x.amount) : ''}</span></div>`;
-  }).join('')}</div>`;
-}
-const TEMPLATE = 'Nombre,Monto,Frecuencia,Día o fecha,Categoría,Subcategoría\nRenta,1400,Cada mes,1,Casa,Renta o hipoteca\nHydro-Québec,180,Cada 2 meses,2027-01-20,Casa,Luz\nNetflix,16.99,Cada mes,3,Suscripciones,Streaming\nPago del carro,420,Cada mes,15,Créditos,Préstamo del carro\nSeguro del carro,95,Cada 2 semanas,2026-12-26,Transporte,Seguro del carro\n';
-async function shareFile(name, text, type) {
-  const file = new File([text], name, { type });
-  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-}
-function importSheet() {
-  let parsed = [];
-  openSheet('Cargar desde Excel', `
-    <div class="summary"><div class="m" style="margin-top:0">Copia las filas de tu Excel (o Numbers / Google Sheets) y pégalas aquí. También puedes elegir un archivo <b>.csv</b>.</div>
-      <div class="ex"><span>Nombre</span><span>Monto</span><span>Frecuencia</span><span>Día o fecha</span><span>Categoría</span>
-        <span>Renta</span><span>1400</span><span>Cada mes</span><span>1</span><span>Casa</span>
-        <span>Hydro-Québec</span><span>180</span><span>Cada 2 meses</span><span>20/01/2027</span><span></span></div>
-      <div class="m">La categoría es opcional: si no la pones, la adivino por el nombre. La primera fila puede ser de títulos.</div></div>
-    <textarea name="paste" class="paste" rows="7" placeholder="Pega aquí tus filas…"></textarea>
-    <div class="btn-row"><button type="button" class="btn" data-sa="csv">📄 Elegir archivo CSV</button><button type="button" class="btn" data-sa="tpl">⬇️ Plantilla</button></div>
-    <input type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" data-csv hidden>
-    <div id="impPrev"></div>`,
-  {
-    submitLabel: 'Agregar',
-    onMount(f) {
-      const run = () => { parsed = parseImport(f.elements.paste.value); $('#impPrev', f).innerHTML = importRowsHtml(parsed); };
-      f.elements.paste.addEventListener('input', run);
-      const fileIn = $('[data-csv]', f);
-      fileIn.addEventListener('change', async () => { const file = fileIn.files[0]; fileIn.value = ''; if (!file) return; f.elements.paste.value = await file.text(); run(); });
-      f.addEventListener('click', e => {
-        const b = e.target.closest('[data-sa]'); if (!b) return;
-        if (b.dataset.sa === 'csv') fileIn.click();
-        if (b.dataset.sa === 'tpl') shareFile('plantilla-mis-cuentas.csv', '﻿' + TEMPLATE, 'text/csv');
-      });
-    },
-    onSubmit() {
-      const ok = parsed.filter(x => !x.err && !x.dup);
-      if (!ok.length) { toast(parsed.length ? 'No hay filas nuevas para agregar' : 'Pega tus filas primero'); return false; }
-      for (const x of ok) S.items.push({ id: uid(), createdAt: new Date().toISOString(), ...x.item });
-      if (!S.items.some(i => i.primary)) { const inc = S.items.find(i => i.kind === 'in' && !['once', 'yearly', 'bimonthly'].includes(i.rec.type)); if (inc) inc.primary = true; }
-      if (!S.settings.planStart) alignPlanStart();
-      S.settings.onboarded = true;
-      save(); VIEW = 'plan'; render(); window.scrollTo(0, 0);
-      toast(`Listo: agregué ${ok.length} ${ok.length === 1 ? 'pago' : 'pagos'}. Revisa que todo esté bien.`);
-    },
-  });
-}
-
 /* ---------- respaldo ---------- */
 async function exportData() {
   const name = `mis-cuentas-${fromDay(today())}.json`;
@@ -1751,7 +1557,6 @@ document.addEventListener('click', e => {
       break;
     }
     case 'menu': openMenu(); break;
-    case 'importX': importSheet(); break;
     case 'hmode': HMODE = d.m; render(); window.scrollTo(0, 0); break;
     case 'openP': SEL = +d.i; HMODE = 'one'; render(); window.scrollTo(0, 0); break;
     case 'brief': briefSheet(+d.i); break;

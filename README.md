@@ -13,7 +13,6 @@ App web (PWA) para llevar las cuentas personales por quincena, pensada para iPho
 - **Herramientas**: gastos por categoría, transporte (gasolina, galones, mantenimientos), créditos con calculadora de deuda y suscripciones.
 - Menú lateral y perfil con tu nombre.
 - **Próximas quincenas**: lo que recibes, lo que pagas y lo que te queda en cada una de las siguientes 6, y un resumen que sale al abrir la app cuando empieza una quincena nueva.
-- **Cargar desde Excel**: copia las filas de tu hoja y pégalas (o elige un .csv); la app reconoce las columnas y adivina la categoría por el nombre.
 - Monedas: USD, CAD, COP, MXN y EUR. Frecuencias: una vez, semanal, cada 2 semanas, dos veces al mes, mensual, cada 2 meses y anual.
 - Funciona sin internet.
 
