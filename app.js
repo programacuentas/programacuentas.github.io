@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.6.1';
+const VERSION = '1.7.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -388,6 +388,26 @@ function computePlan() {
       if (it.kind === 'in') { P[pi].income += amount; P[pi].lines.push({ it, due: d, key, pk, kind: 'in', amount, part: amount }); }
       else if (S.settings.balance && it.flexible && !ov.noSplit) flex.push({ it, due: d, key, amount, pi });
       else { P[pi].out += amount; P[pi].lines.push({ it, due: d, key, pk, kind: 'out', amount, part: amount }); }
+    }
+  }
+  /* Pagos que alguien agregó después de empezar a usar la app pero con una fecha anterior (ya pasada):
+     salen como vencidos en la quincena actual hasta que se marquen. Los que existían antes no. */
+  {
+    const t = today(), ci = P.findIndex(p => t >= p.start && t <= p.end), P0 = P[0].start;
+    if (ci >= 0) {
+      const cp = P[ci];
+      for (const it of S.items) {
+        if (it.kind !== 'out' || !it.createdAt || toDay(String(it.createdAt).slice(0, 10)) < P0) continue;
+        for (const d of occurrences(it, P0 - 62, P0 - 1)) {
+          const key = it.id + '|' + fromDay(d), ov = S.ov[key] || {}, pk = key + '@vencido';
+          if (ov.skip) continue;
+          const txId = S.done[pk], tx = txId && S.tx.find(x => x.id === txId);
+          if (txId && (!tx || toDay(tx.date) < cp.start)) continue;
+          const amount = ov.amount != null ? ov.amount : it.amount;
+          cp.out += amount;
+          cp.lines.push({ it, due: d, key, pk, kind: 'out', amount, part: amount, carried: true });
+        }
+      }
     }
   }
   planGoals(P);
@@ -801,6 +821,64 @@ function monthListsHtml(md, { gastosByCat = false } = {}) {
   <div class="list">${gastosHtml}
     <button class="row" data-act="view" data-view="cats"><span class="emo">📊</span><span class="grow"><div class="t" style="color:var(--accent)">Ver gastos por categoría</div></span>${chev('r')}</button></div>`;
 }
+/* ---------- balancear los pagos del mes, con vista previa ---------- */
+function balanceSheet() {
+  const { y, m } = monInit(), a = dayOf(y, m, 1), b = dayOf(y, m, dim(y, m));
+  const cands = S.items.filter(i => i.kind === 'out' && ['monthly', 'bimonthly', 'yearly'].includes(i.rec.type) && occurrences(i, today(), today() + 800).length)
+    .sort((p, q) => q.amount - p.amount);
+  const anyFlex = S.settings.balance && cands.some(i => i.flexible);
+  const st = { mode: S.settings.mode || 'smart', flex: Object.fromEntries(cands.map(i => [i.id, anyFlex ? !!i.flexible : i.amount >= 200])) };
+  const inMonth = P => P.filter(p => p.end >= a && p.start <= b);
+  const before = inMonth(PLAN).map(p => ({ k: p.start, free: p.free, end: p.end }));
+  const simulate = () => {
+    const keep = S;
+    S = clone(keep); S.settings.balance = true; S.settings.mode = st.mode;
+    S.items.forEach(i => { if (i.id in st.flex) i.flexible = st.flex[i.id]; });
+    const P = inMonth(computePlan()).map(p => ({ k: p.start, free: p.free }));
+    S = keep; PLAN = computePlan();
+    return P;
+  };
+  const spread = l => l.length ? Math.max(...l.map(x => x.free)) - Math.min(...l.map(x => x.free)) : 0;
+  const preview = () => {
+    const after = simulate(), byK = Object.fromEntries(after.map(x => [x.k, x.free]));
+    const rows = before.map(p => {
+      const nv = byK[p.k] ?? p.free, up = nv - p.free;
+      return `<div class="bal-row"><span>${fds(p.k)} – ${fds(p.end)}</span><span class="num muted">${money(p.free)}</span><span class="arrow">→</span><b class="num ${nv < 0 ? 'neg' : ''}">${money(nv)}</b>${Math.abs(up) >= 1 ? `<small class="${up > 0 ? 'up' : 'down'}">${up > 0 ? '+' : '−'}${money(Math.abs(up))}</small>` : '<small></small>'}</div>`;
+    }).join('');
+    const s0 = spread(before), s1 = spread(after);
+    return `<div class="bal-head"><span>Quincena</span><span>Antes</span><span></span><span>Después</span><span></span></div>${rows || '<div class="empty">No hay quincenas en este mes.</div>'}
+      ${before.length > 1 ? `<div class="bal-note">${s1 < s0 - 1 ? `✅ La diferencia entre quincenas baja de <b>${money(s0)}</b> a <b>${money(s1)}</b>.` : s1 > s0 + 1 ? `La diferencia entre quincenas sube de ${money(s0)} a ${money(s1)}.` : 'Las quincenas quedan casi igual que antes.'}</div>` : ''}`;
+  };
+  openSheet('Balancear pagos', `
+    <div class="summary"><div class="m" style="margin-top:0">Reparte los pagos grandes entre la quincena en que vencen y la anterior, para que en cada quincena te quede algo parecido. Se vale para ${MONTHS_L[m - 1]} y los meses que siguen.</div></div>
+    <div class="seg" style="margin-top:12px"><button type="button" data-mode="smart" class="${st.mode === 'smart' ? 'on' : ''}">Dejar lo libre parejo</button><button type="button" data-mode="equal" class="${st.mode === 'equal' ? 'on' : ''}">Partes iguales</button></div>
+    <div class="sec"><span>¿Cuáles repartir?</span></div>
+    <div class="group">${cands.length ? cands.map(i => `<label class="toggle"><input type="checkbox" data-flex="${i.id}" ${st.flex[i.id] ? 'checked' : ''}><span><b>${emo(i.category, i.sub)} ${esc(i.name)} · ${money(i.amount)}</b><small>${recText(i)}</small></span></label>`).join('')
+      : '<div class="empty">No tienes pagos mensuales para repartir.</div>'}</div>
+    <div class="sec"><span>Lo que te queda libre en ${MONTHS_L[m - 1]}</span></div>
+    <div class="card bal" id="balPrev">${preview()}</div>
+    <button type="button" class="btn primary block" data-sa="apply" style="margin-top:16px">Aplicar</button>
+    <button type="button" class="btn block" data-sa="off">Quitar el balanceo (cada pago completo en su quincena)</button>`,
+  {
+    onMount(f, close) {
+      const upd = () => { $('#balPrev', f).innerHTML = preview(); };
+      f.addEventListener('change', e => { const id = e.target.dataset && e.target.dataset.flex; if (id) { st.flex[id] = e.target.checked; upd(); } });
+      f.addEventListener('click', e => {
+        const md = e.target.closest('[data-mode]');
+        if (md) { st.mode = md.dataset.mode; f.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('on', x === md)); upd(); return; }
+        const sa = e.target.closest('[data-sa]'); if (!sa) return;
+        if (sa.dataset.sa === 'apply') {
+          S.settings.balance = true; S.settings.mode = st.mode;
+          S.items.forEach(i => { if (i.id in st.flex) i.flexible = st.flex[i.id]; });
+          save(); close(); render(); toast('Pagos balanceados ⚖️');
+        }
+        if (sa.dataset.sa === 'off') { S.settings.balance = false; save(); close(); render(); toast('Balanceo apagado'); }
+      });
+    },
+  });
+}
+const balanceBtn = () => `<button class="btn soft block bal-btn" data-act="balance">⚖️ Balancear mis pagos del mes</button>`;
+
 function vMonth() {
   const { y, m } = monInit(), md = monthData(y, m);
   LINES = {};
@@ -823,6 +901,7 @@ function vMonth() {
     </div>
     ${md.nOut ? `<div class="progress"><i style="width:${Math.min(100, Math.round(md.paidOut / (md.paidOut + md.dueOut || 1) * 100))}%"></i></div><div class="progress-l"><span>Pagado ${money(md.paidOut)}</span><span>Falta ${money(md.dueOut)}</span></div>` : ''}
   </div>
+  ${balanceBtn()}
   ${qs.length ? `<div class="sec"><span>Quincenas de este mes</span></div><div class="list">${qs.map(({ p, i }) => `<button class="row" data-act="openP" data-i="${i}"><span class="emo">🗓️</span>
     <span class="grow"><div class="t">${fds(p.start)} – ${fds(p.end)}</div><div class="s">Recibes ${money(p.income)} · pagas ${money(p.out)}</div></span>
     <span class="a num ${p.free < 0 ? '' : 'in'}" style="${p.free < 0 ? 'color:var(--red)' : ''}">${money(p.free)}<small>libre</small></span></button>`).join('')}</div>` : ''}
@@ -942,6 +1021,7 @@ function vPlan() {
       <div class="stat"><span>Queda</span><b class="num" style="color:${mi - mo < 0 ? 'var(--red)' : 'var(--accent)'}">${money(mi - mo)}</b></div>
     </div>
   </div>
+  ${balanceBtn()}
   <div class="sec"><span>Ingresos</span></div>
   <div class="list">${ins.length ? ins.sort(sortByNext).map(row).join('') : `<div class="empty">Sin ingresos</div>`}
     <button class="row" data-act="newItem" data-kind="in"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar ingreso</div></span></button></div>
@@ -1375,6 +1455,7 @@ function vCal() {
         <div class="stat card"><span>Por recibir</span><b class="num">${money(md.dueIn)}</b></div>
       </div>
       ${md.nOut ? `<div class="progress"><i style="width:${Math.min(100, Math.round(md.paidOut / (md.paidOut + md.dueOut || 1) * 100))}%"></i></div><div class="progress-l"><span>${md.nDone} de ${md.nOut} pagos hechos</span><span>${md.nLate ? `<b style="color:var(--red)">${md.nLate} vencido${md.nLate > 1 ? 's' : ''}</b>` : ''}</span></div>` : ''}
+      ${balanceBtn()}
       ${monthListsHtml(md)}</div>`;
   })()}`;
 }
@@ -2147,6 +2228,7 @@ document.addEventListener('click', e => {
       break;
     }
     case 'menu': openMenu(); break;
+    case 'balance': balanceSheet(); break;
     case 'goQ': navPush(); HMODE = 'one'; SEL = null; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'replayEmo': ANIM_T0 = Date.now(); render(); break;
     case 'goNext': navPush(); HMODE = 'next'; VIEW = 'home'; render(); window.scrollTo(0, 0); break;

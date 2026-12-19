@@ -375,3 +375,17 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .month-sum{margin-top:26px;padding-top:18px;border-top:1px solid var(--line)}
 .month-sum h2{font-size:22px;letter-spacing:-.02em;margin:0 2px 12px}
 .month-sum .progress{margin-top:12px}
+
+/* ---------- v1.7: balancear pagos ---------- */
+.bal-btn{margin-top:12px}
+.bal{padding:10px 14px}
+.bal-head,.bal-row{display:grid;grid-template-columns:1.25fr 1fr 14px 1fr 64px;gap:6px;align-items:baseline;padding:8px 0}
+.bal-head{font-size:12px;color:var(--muted);font-weight:650;text-transform:uppercase;letter-spacing:.03em;padding-top:2px}
+.bal-row{border-top:1px solid var(--line);font-size:14px}
+.bal-row .muted{color:var(--muted)}
+.bal-row b{font-size:15px}
+.bal-row b.neg{color:var(--red)}
+.bal-row .arrow{color:var(--faint)}
+.bal-row small{font-size:12px;font-weight:650;text-align:right}
+.bal-row small.up{color:var(--accent)} .bal-row small.down{color:var(--red)}
+.bal-note{margin-top:8px;padding-top:10px;border-top:1px solid var(--line);font-size:14px}
