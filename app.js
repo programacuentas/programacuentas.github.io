@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -725,19 +725,19 @@ function vStart() {
     const nextL = pending.slice().sort((a, b) => a.due - b.due)[0];
     sum = `<button class="card start-sum" data-act="goQ">
       <div class="ss-top"><span>Tu quincena · ${fds(p.start)} – ${fds(p.end)}</span>${chev('r')}</div>
-      <div class="ss-free"><small>Te queda libre</small><b class="num ${p.free < 0 ? 'neg' : 'pos'}">${money(p.free)}</b></div>
-      <div class="ss-row"><span>💵 Recibes <b class="num">${money(p.income)}</b></span><span>🧾 Pagas <b class="num">${money(p.out)}</b></span>${p.save > 0 ? `<span>🐷 Guardas <b class="num">${money(p.save)}</b></span>` : ''}</div>
+      <div class="ss-free"><small>Te queda libre</small><b class="num ${liveP(p).free < 0 ? 'neg' : 'pos'}">${money(liveP(p).free)}</b></div>
+      <div class="ss-row"><span>💵 Recibido <b class="num">${money(liveP(p).inc)}</b>${liveP(p).inc < p.income - 0.004 ? ` de ${money(p.income)}` : ''}</span><span>🧾 Pagas <b class="num">${money(p.out)}</b></span>${p.save > 0 ? `<span>🐷 Guardas <b class="num">${money(p.save)}</b></span>` : ''}</div>
       <div class="ss-next">${pending.length ? `Te ${pending.length === 1 ? 'falta 1 pago' : `faltan ${pending.length} pagos`}${nextL ? ` · el próximo: <b>${esc(lineName(nextL))}</b> ${money(nextL.part)}, ${fds(nextL.due)}` : ''}` : outs.length ? '✅ Ya hiciste todos los pagos de esta quincena' : '🎉 No tienes pagos en esta quincena'}</div>
     </button>`;
   }
   /* Ficha del mes en curso */
   const tp = parts(t), md = monthData(tp.y, tp.m);
   const msave = round2(PLAN.filter(p => p.start >= md.a && p.start <= md.b).reduce((s2, p) => s2 + p.save, 0));
-  const mfree = round2(md.tin - md.tout - md.tg - msave);
+  const mfree = round2(md.gotIn - md.tout - md.tg - msave);
   const monthCard = `<button class="card start-sum" data-act="goMonthNow">
       <div class="ss-top"><span>Tu mes · ${cap(MONTHS_L[tp.m - 1])}</span>${chev('r')}</div>
       <div class="ss-free"><small>Te queda en el mes</small><b class="num ${mfree < 0 ? 'neg' : 'pos'}">${money(mfree)}</b></div>
-      <div class="ss-row"><span>💵 Recibes <b class="num">${money(md.tin)}</b></span><span>🧾 Pagas <b class="num">${money(md.tout)}</b></span><span>🛒 Gastos <b class="num">${money(md.tg)}</b></span></div>
+      <div class="ss-row"><span>💵 Recibido <b class="num">${money(md.gotIn)}</b>${md.gotIn < md.tin - 0.004 ? ` de ${money(md.tin)}` : ''}</span><span>🧾 Pagas <b class="num">${money(md.tout)}</b></span><span>🛒 Gastos <b class="num">${money(md.tg)}</b></span></div>
       ${md.nOut ? `<div class="progress"><i style="width:${Math.min(100, Math.round(md.paidOut / (md.paidOut + md.dueOut || 1) * 100))}%"></i></div>
       <div class="progress-l"><span>${md.nDone} de ${md.nOut} pagos hechos</span><span>${md.nLate ? `<b style="color:var(--red)">${md.nLate} vencido${md.nLate > 1 ? 's' : ''}</b> · ` : ''}falta ${money(md.dueOut)}</span></div>` : ''}
     </button>`;
@@ -800,9 +800,10 @@ function vHome() {
     return `<button class="note warn" data-act="view" data-view="settings"><span>💾</span><span>${lb ? 'Hace más de un mes que no haces respaldo.' : 'Aún no tienes respaldo.'} Los datos viven solo en este celular: <b>exporta una copia</b>.</span></button>`;
   })();
 
+  const LP = liveP(p);
   const daysLeft = p.end - t + 1;
-  const perDay = SEL === cur && p.free > 0 && daysLeft > 1
-    ? `<div class="perday">Puedes gastar unos <b class="num">${money(Math.floor(p.free / daysLeft * 100) / 100)}</b> al día durante ${daysLeft} días</div>` : '';
+  const perDay = SEL === cur && LP.free > 0 && daysLeft > 1
+    ? `<div class="perday">Puedes gastar unos <b class="num">${money(Math.floor(LP.free / daysLeft * 100) / 100)}</b> al día durante ${daysLeft} días</div>` : '';
   return `
   ${appbar()}
   <div class="top"><div><p class="eyebrow">${hello()}</p><h1>${title}</h1></div>
@@ -816,12 +817,12 @@ function vHome() {
   </div>
   <div class="card hero">
     <div class="lbl">Te queda libre</div>
-    <div class="big num ${p.free < 0 ? 'neg' : 'pos'}">${money(p.free)}</div>
+    <div class="big num ${LP.free < 0 ? 'neg' : 'pos'}">${money(LP.free)}</div>
     ${perDay}
     ${(() => { const ii = p.lines.filter(l => l.kind === 'in' && !l.skip && (!l.maybe || S.done[l.pk])); const exp = round2(ii.reduce((s2, l) => s2 + l.part, 0)), got = round2(ii.reduce((s2, l) => s2 + markedAmt(l), 0));
       return exp > 0 ? `<div class="recv">💵 Recibido <b class="num">${money(got)}</b> de ${money(exp)}${got >= exp - 0.004 ? ' ✓' : ` · falta recibir <b class="num">${money(round2(exp - got))}</b>`}</div>` : ''; })()}
     <div class="stats ${p.save > 0 ? 'four' : ''}">
-      <div class="stat"><span>Ingresos</span><b class="num">${money(p.income)}</b></div>
+      <div class="stat"><span>${LP.live ? 'Recibido' : 'Ingresos'}</span><b class="num">${money(LP.inc)}</b></div>
       <div class="stat"><span>Pagos</span><b class="num">${money(p.out)}</b></div>
       ${p.save > 0 ? `<div class="stat"><span>Ahorro</span><b class="num">${money(p.save)}</b></div>` : ''}
       <div class="stat"><span>Gastos extra</span><b class="num">${money(p.extra)}</b></div>
@@ -851,6 +852,12 @@ function vHome() {
 }
 
 /* Nombre de una línea: si el pago se divide, “Arriendo · parte 1 de 2”. */
+/* Quincenas que ya empezaron: "Recibes" y "Te queda" usan solo lo marcado como recibido. Las futuras, lo esperado. */
+function liveP(p) {
+  if (p.start > today()) return { live: false, inc: p.income, free: p.free };
+  const got = round2(p.lines.filter(l => l.kind === 'in' && !l.skip).reduce((s2, l) => s2 + markedAmt(l), 0));
+  return { live: true, inc: got, free: round2(got - p.out - p.extra - p.save) };
+}
 const lineName = l => l.it.name + (l.split ? ` · parte ${l.partNo} de ${l.parts}` : '');
 function lineRow(l) {
   LINES[l.pk] = l;
@@ -1005,7 +1012,8 @@ function vMonth() {
   /* Solo las quincenas cuyo día de pago cae en este mes (así un pago no sale en dos meses). */
   const qs = PLAN.map((p, i) => ({ p, i })).filter(({ p }) => { const pd = payday(p) ?? p.start; return pd >= md.a && pd <= md.b; });
   const tsave = round2(qs.filter(({ p }) => p.start >= md.a).reduce((s2, { p }) => s2 + p.save, 0));
-  const free = round2(md.tin - md.tout - md.tg - tsave);
+  const mLive = md.a <= today(), mInc = mLive ? md.gotIn : md.tin;
+  const free = round2(mInc - md.tout - md.tg - tsave);
   return `
   ${appbar()}
   <div class="top"><div><p class="eyebrow">${hello()}</p><h1>Mi mes</h1></div></div>
@@ -1015,7 +1023,7 @@ function vMonth() {
     <div class="lbl">Te queda en el mes</div>
     <div class="big num ${free < 0 ? 'neg' : 'pos'}">${money(free)}</div>
     <div class="stats four">
-      <div class="stat"><span>Recibes</span><b class="num" style="color:var(--accent)">${money(md.tin)}</b></div>
+      <div class="stat"><span>${mLive ? 'Recibido' : 'Recibes'}</span><b class="num" style="color:var(--accent)">${money(mInc)}</b></div>
       <div class="stat"><span>Pagos</span><b class="num">${money(md.tout)}</b></div>
       <div class="stat"><span>Gastos</span><b class="num">${money(md.tg)}</b></div>
       <div class="stat"><span>Ahorro</span><b class="num">${money(tsave)}</b></div>
