@@ -426,3 +426,6 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .sc-body{padding:0 8px 8px}
 .sc-body .list.flat{background:var(--card);border-radius:12px}
 .sc-body .list.flat .row:first-child{border-top:0}
+.edit-choice{margin-top:10px}
+.edit-choice > span:nth-child(2){flex:1}
+.edit-choice svg{color:var(--faint);flex:none}

@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.3';
+const VERSION = '1.7.4';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -2014,16 +2014,16 @@ function lineSheet(l) {
       ${it.notes ? `<div class="m">📝 ${esc(it.notes)}</div>` : ''}
     </div>
     ${l.skip ? '' : `<button type="button" class="btn ${done ? '' : 'primary'} block" data-sa="toggle">${done ? 'Desmarcar (no está ' + action + ')' : 'Marcar como ' + action}</button>`}
-    <div class="sec"><span>Solo esta vez</span></div>
+    <button type="button" class="choice edit-choice" data-sa="edit"><span class="emo">✏️</span><span><b>Editar este ${l.kind === 'in' ? 'ingreso' : 'pago'}</b><small>Monto, frecuencia, fecha, categoría o cuenta. El cambio vale para todas las fechas.</small></span>${chev('r')}</button>
+    ${l.carried && !done ? `<button type="button" class="btn block" data-sa="prepaid">Ya estaba pagado (no descontar del saldo)</button>
+    <p class="hint">Vencía el ${fd(l.due)}, antes de que empezaras a usar la app. Si ya lo habías pagado, toca este botón y desaparece de la quincena.</p>` : ''}
+    <div class="sec"><span>Cambiar solo esta vez (${fds(l.due)})</span></div>
     <div class="group">
       <label class="field"><span>Monto</span><input name="amount" inputmode="decimal" value="${ov.amount != null ? ov.amount : ''}" placeholder="${it.amount}"></label>
       <label class="toggle"><input type="checkbox" name="skip" ${ov.skip ? 'checked' : ''}><span><b>Omitir esta vez</b><small>No cuenta en esta fecha.</small></span></label>
       ${it.kind === 'out' && it.flexible ? `<label class="toggle"><input type="checkbox" name="noSplit" ${ov.noSplit ? 'checked' : ''}><span><b>No dividir esta vez</b><small>Se paga completo en la quincena donde vence.</small></span></label>` : ''}
     </div>
-    <p class="hint">Útil para la luz o el gas, que cambian cada mes.</p>
-    ${l.carried && !done ? `<button type="button" class="btn block" data-sa="prepaid">Ya estaba pagado (no descontar del saldo)</button>
-    <p class="hint">Vencía el ${fd(l.due)}, antes de que empezaras a usar la app. Si ya lo habías pagado, toca este botón y desaparece de la quincena.</p>` : ''}
-    <button type="button" class="btn block" data-sa="edit">Editar “${esc(it.name)}” para todas las fechas</button>`,
+    <p class="hint">Útil para la luz o el gas, que cambian cada mes. Para guardar este cambio toca <b>Guardar</b> arriba.</p>`,
   {
     submitLabel: 'Guardar',
     onMount(f, close) {
