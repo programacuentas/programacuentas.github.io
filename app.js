@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.9.1';
+const VERSION = '1.9.2';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -565,9 +565,18 @@ const balance = id => { const a = S.accounts.find(x => x.id === id); return roun
 const accName = id => (S.accounts.find(a => a.id === id) || {}).name || 'Sin cuenta';
 const accOptions = (sel, none = true) => (none ? `<option value="">Sin cuenta</option>` : '') + S.accounts.map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
 
-function toggleLine(pk) {
+/* Lo marcado de una línea: si después cambió el monto (por ejemplo, al unir las partes), puede quedar a medias. */
+const markTx = l => { const id = S.done[l.pk]; return id ? S.tx.find(x => x.id === id) || null : null; };
+const markedAmt = l => { if (!S.done[l.pk]) return 0; const tx = markTx(l); return round2(tx ? Math.min(Math.abs(tx.amount), l.part) : l.part); };
+const isFull = l => !!S.done[l.pk] && markedAmt(l) >= l.part - 0.004;
+const isPartial = l => !!S.done[l.pk] && !isFull(l);
+function toggleLine(pk, { unmark = false } = {}) {
   const l = LINES[pk]; if (!l || l.skip) return;
   if (l.kind === 'save') return toggleGoal(l);
+  if (!unmark && isPartial(l)) { // completar lo que falta
+    const tx = markTx(l); tx.amount = l.kind === 'in' ? l.part : -l.part;
+    save(); render(); toast(`Completado: ${money(l.part)}`); return;
+  }
   if (S.done[pk]) {
     const id = S.done[pk];
     S.tx = S.tx.filter(t => t.id !== id);
@@ -682,7 +691,7 @@ function vStart() {
   let sum = '';
   if (p) {
     const outs = p.lines.filter(l => l.kind === 'out' && !l.skip && l.part > 0);
-    const pending = outs.filter(l => !S.done[l.pk]);
+    const pending = outs.filter(l => !isFull(l));
     const nextL = pending.slice().sort((a, b) => a.due - b.due)[0];
     sum = `<button class="card start-sum" data-act="goQ">
       <div class="ss-top"><span>Tu quincena · ${fds(p.start)} – ${fds(p.end)}</span>${chev('r')}</div>
@@ -737,7 +746,7 @@ function vHome() {
   const p = P[SEL];
   LINES = {};
   const ins = p.lines.filter(l => l.kind === 'in'), outs = p.lines.filter(l => l.kind === 'out');
-  const outTotal = p.out, paid = outs.filter(l => S.done[l.pk]).reduce((s, l) => s + l.part, 0);
+  const outTotal = p.out, paid = round2(outs.reduce((s, l) => s + markedAmt(l), 0));
   const pct = outTotal > 0 ? Math.min(100, Math.round(paid / outTotal * 100)) : 0;
   const title = SEL === cur ? 'Quincena actual' : SEL === cur + 1 ? 'Próxima quincena' : SEL < cur ? 'Quincena pasada' : `Dentro de ${SEL - cur} quincenas`;
 
@@ -820,21 +829,22 @@ function lineRow(l) {
       <span class="grow"><div class="t">${g.emoji || '🐷'} ${esc(g.name)}</div><div class="s"><span class="tag save">${done ? 'Guardado' : 'Guardar'}</span>Meta ${money(g.target)} · ${fds(toDay(g.date))}</div></span>
       <span class="a num">${money(l.part)}</span></div>`;
   }
-  const t = today(), done = !!S.done[l.pk];
-  const tx = done && S.tx.find(x => x.id === S.done[l.pk]);
-  const amt = l.skip ? 0 : tx ? Math.abs(tx.amount) : l.part;
+  const t = today(), done = isFull(l), half = isPartial(l), mk = markedAmt(l);
+  const amt = l.skip ? 0 : l.part;
   let tags = '', sub = '';
   if (l.skip) sub = 'Omitido esta vez';
   else if (l.kind === 'in') sub = (done ? 'Recibido · ' : '') + fd(l.due) + (l.it.accountId ? ' · ' + esc(accName(l.it.accountId)) : '');
   else {
     if (l.split && !l.isDue) tags = `<span class="tag save">Apartar</span>`;
     else if (l.split) tags = `<span class="tag pay">Pagar</span>`;
+    if (half) tags += `<span class="tag save">Marcaste ${money(mk)}</span>`;
     if (!done && l.due < t && (!l.split || l.isDue)) tags += `<span class="tag late">Vencido${l.carried ? ' · de antes' : ''}</span>`;
     sub = `${tags}Vence ${fd(l.due)}`;
   }
-  const right = l.split ? `${money(amt)}<small>de ${money(l.amount)}</small>` : money(amt, l.kind === 'in');
-  return `<div class="row ${done ? 'done' : ''} ${l.skip ? 'skip' : ''}" data-act="line" data-pk="${esc(l.pk)}" role="button" tabindex="0">
-    ${l.skip ? `<span class="emo">⏭️</span>` : `<button class="check" data-act="toggle" data-pk="${esc(l.pk)}" aria-label="${done ? 'Desmarcar' : 'Marcar como hecho'}">${checkSvg}</button>`}
+  const right = half ? `${money(round2(amt - mk))}<small>falta de ${money(amt)}</small>`
+    : l.split ? `${money(amt)}<small>de ${money(l.amount)}</small>` : money(amt, l.kind === 'in');
+  return `<div class="row ${done ? 'done' : ''} ${half ? 'half' : ''} ${l.skip ? 'skip' : ''}" data-act="line" data-pk="${esc(l.pk)}" role="button" tabindex="0">
+    ${l.skip ? `<span class="emo">⏭️</span>` : `<button class="check" data-act="toggle" data-pk="${esc(l.pk)}" aria-label="${done ? 'Desmarcar' : half ? 'Completar lo que falta' : 'Marcar como hecho'}">${checkSvg}</button>`}
     <span class="grow"><div class="t">${emo(l.it.category, l.it.sub)} ${esc(lineName(l))}</div><div class="s">${sub}</div></span>
     <span class="a num ${l.kind === 'in' ? 'in' : ''}">${right}</span></div>`;
 }
@@ -851,8 +861,8 @@ function monthData(y, m) {
     if ((S.ov[k] || {}).prepaid) return { st: 'pre', paid: 0, ls: [] };
     if (!ls.length) return { st: 'old', paid: 0, ls };
     if (ls.some(x => x.l.skip)) return { st: 'skip', paid: 0, ls };
-    const paid = round2(ls.filter(x => S.done[x.l.pk]).reduce((s2, x) => s2 + x.l.part, 0)), n = ls.filter(x => S.done[x.l.pk]).length;
-    return { st: n === ls.length ? 'done' : n ? 'part' : d < t ? 'late' : 'pend', paid, ls };
+    const paid = round2(ls.reduce((s2, x) => s2 + markedAmt(x.l), 0)), n = ls.filter(x => isFull(x.l)).length;
+    return { st: n === ls.length ? 'done' : paid > 0.004 ? 'part' : d < t ? 'late' : 'pend', paid, ls };
   };
   const ins = [], outs = [];
   Object.entries(ev).forEach(([d, e]) => { d = +d; e.ins.forEach(x => ins.push({ ...x, d, ...info(x.it, d) })); e.outs.forEach(x => outs.push({ ...x, d, ...info(x.it, d) })); });
@@ -881,7 +891,7 @@ function monthListsHtml(md, { gastosByCat = false } = {}) {
     const lead = l ? `<button class="check" data-act="toggle" data-pk="${esc(l.pk)}" aria-label="${x.st === 'done' ? 'Desmarcar' : 'Marcar como hecho'}">${checkSvg}</button>`
       : `<span class="emo">${kind === 'in' ? emo(x.it.category) : emo(x.it.category, x.it.sub)}</span>`;
     const act = l ? `data-act="line" data-pk="${esc(l.pk)}"` : open ? `data-act="openP" data-i="${open.i}"` : `data-act="editItem" data-id="${x.it.id}"`;
-    return `<div class="row ${x.st === 'done' ? 'done' : ''}" ${act} role="button" tabindex="0">${lead}
+    return `<div class="row ${x.st === 'done' ? 'done' : x.st === 'part' && l ? 'half' : ''}" ${act} role="button" tabindex="0">${lead}
       <span class="grow"><div class="t">${l ? (kind === 'in' ? emo(x.it.category) : emo(x.it.category, x.it.sub)) + ' ' : ''}${esc(x.it.name)}</div><div class="s">${tag(x, kind)}${fd(x.d)}${x.ls.length > 1 ? ` · en ${x.ls.length} partes` : ''}</div></span>
       <span class="a num ${kind === 'in' ? 'in' : ''}">${x.st === 'part' ? `${money(round2(x.amount - x.paid))}<small>falta de ${money(x.amount)}</small>` : money(x.amount, kind === 'in')}</span></div>`;
   };
@@ -993,10 +1003,10 @@ function periodBrief(p) {
   const ins = p.lines.filter(l => l.kind === 'in' && !l.skip && l.part > 0);
   const outs = p.lines.filter(l => l.kind === 'out' && !l.skip && l.part > 0);
   const row = (e, name, sub, amt, done, cls = '') => `<div class="mrow ${done ? 'done' : ''}"><span class="me">${e}</span><span class="grow"><b>${esc(name)}</b><small>${sub}</small></span><span class="num ${cls}">${amt}</span></div>`;
-  const inHtml = ins.map(l => row(emo(l.it.category), l.it.name, fd(l.due), money(l.part, true), !!S.done[l.pk], 'in')).join('');
+  const inHtml = ins.map(l => row(emo(l.it.category), l.it.name, fd(l.due), money(l.part, true), isFull(l), 'in')).join('');
   const outHtml = outs.map(l => row(emo(l.it.category, l.it.sub), lineName(l),
     (l.split && !l.isDue ? `<span class="tag save">Apartar</span>` : l.split ? `<span class="tag pay">Pagar</span>` : '') + 'Vence ' + fds(l.due),
-    money(l.part), !!S.done[l.pk])).join('');
+    isPartial(l) ? `${money(round2(l.part - markedAmt(l)))} <small>falta</small>` : money(l.part), isFull(l))).join('');
   const saveHtml = p.saves.map(l => row(l.goal.emoji || '🐷', l.goal.name, 'Meta de ahorro', money(l.part), l.goal.log.some(x => x.pk === l.pk))).join('');
   return { ins, outs, inHtml, outHtml, saveHtml };
 }
@@ -2140,19 +2150,21 @@ function allocBlock(l) {
   </details>`;
 }
 function lineSheet(l) {
-  const it = l.it, ov = S.ov[l.key] || {}, done = !!S.done[l.pk];
+  const it = l.it, ov = S.ov[l.key] || {}, done = !!S.done[l.pk], half = isPartial(l);
   const action = l.kind === 'in' ? 'recibido' : l.split && !l.isDue ? 'apartado' : 'pagado';
-  const dtx = done && S.tx.find(x => x.id === S.done[l.pk]), marked = dtx ? Math.abs(dtx.amount) : null;
+  const dtx = done && markTx(l), marked = dtx ? Math.abs(dtx.amount) : null;
   const differs = marked != null && Math.abs(marked - l.part) >= 0.01;
   openSheet(lineName(l), `
     <div class="summary">
       <div class="n num">${emo(it.category, it.sub)} ${money(differs ? marked : l.skip ? 0 : l.part)}</div>
-      ${differs ? `<div class="m">Marcaste como ${action} <b>${money(marked)}</b> el ${fd(toDay(dtx.date))}. El ${l.kind === 'in' ? 'ingreso' : 'pago'} ahora es de <b>${money(l.part)}</b>${l.split ? ' (esta parte)' : ''}. Si quieres que cuadre, desmárcalo y vuelve a marcarlo.</div>` : ''}
+      ${differs ? `<div class="m">Marcaste como ${action} <b>${money(marked)}</b> el ${fd(toDay(dtx.date))}. El ${l.kind === 'in' ? 'ingreso' : 'pago'} ahora es de <b>${money(l.part)}</b>${l.split ? ' (esta parte)' : ''}${half ? `: <b>faltan ${money(round2(l.part - marked))}</b>.` : '.'}</div>` : ''}
       <div class="m">${l.kind === 'in' ? 'Fecha' : 'Vence'} ${fd(l.due)}${l.split ? ` · Total ${money(l.amount)} · parte ${l.partNo} de ${l.parts}` : ''}</div>
       ${l.split && !l.isDue ? `<div class="m">En esta quincena <b>apartas</b> esta parte para pagarlo completo el ${fd(l.due)}.</div>` : ''}
       ${it.notes ? `<div class="m">📝 ${esc(it.notes)}</div>` : ''}
     </div>
-    ${l.skip ? '' : `<button type="button" class="btn ${done ? '' : 'primary'} block" data-sa="toggle">${done ? 'Desmarcar (no está ' + action + ')' : 'Marcar como ' + action}</button>`}
+    ${l.skip ? '' : half ? `<button type="button" class="btn primary block" data-sa="toggle">Marcar lo que falta (${money(round2(l.part - marked))})</button>
+      <button type="button" class="btn block" data-sa="unmark">Desmarcar todo</button>`
+      : `<button type="button" class="btn ${done ? '' : 'primary'} block" data-sa="toggle">${done ? 'Desmarcar (no está ' + action + ')' : 'Marcar como ' + action}</button>`}
     <button type="button" class="choice edit-choice" data-sa="edit"><span class="emo">✏️</span><span><b>Editar este ${l.kind === 'in' ? 'ingreso' : 'pago'}</b><small>Monto, frecuencia, fecha, categoría o cuenta. El cambio vale para todas las fechas.</small></span>${chev('r')}</button>
     ${l.carried && !done ? `<button type="button" class="btn block" data-sa="prepaid">Ya estaba pagado (no descontar del saldo)</button>
     <p class="hint">Vencía el ${fd(l.due)}, antes de que empezaras a usar la app. Si ya lo habías pagado, toca este botón y desaparece de la quincena.</p>` : ''}
@@ -2193,6 +2205,7 @@ function lineSheet(l) {
         }
         if (b.dataset.sa === 'allocAuto') { const o2 = { ...(S.ov[l.key] || {}) }; delete o2.alloc; if (Object.keys(o2).length) S.ov[l.key] = o2; else delete S.ov[l.key]; save(); close(); render(); toast('Reparto automático'); return; }
         if (b.dataset.sa === 'toggle') { close(); toggleLine(l.pk); }
+        if (b.dataset.sa === 'unmark') { close(); toggleLine(l.pk, { unmark: true }); }
         if (b.dataset.sa === 'edit') { close(); setTimeout(() => itemSheet(it), 180); }
         if (b.dataset.sa === 'prepaid') { S.ov[l.key] = { ...(S.ov[l.key] || {}), prepaid: true }; save(); close(); render(); toast('Listo: no se descuenta'); }
       });

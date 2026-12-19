@@ -451,3 +451,5 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .appbar .brand{gap:5px;font-size:14.5px;padding:2px}
 .appbar .brand img{width:24px;height:24px;border-radius:7px}
 @media (max-width:389px){.appbar .brand span{display:none}}
+.row.half .check{border-color:var(--accent);background:linear-gradient(90deg,var(--accent) 50%,transparent 50%)}
+.row.half .check svg{opacity:0}
