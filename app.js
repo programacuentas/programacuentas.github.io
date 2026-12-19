@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -745,30 +745,68 @@ function lineRow(l) {
 
 const homeSeg = () => `<div class="seg home-seg">${[['one', 'Quincena'], ['next', 'Próximas'], ['month', 'Mi mes']].map(([m, l]) => `<button data-act="hmode" data-m="${m}" class="${HMODE === m ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 /* Mi mes: lo que entra, lo que se paga, lo gastado y lo ahorrado en un mes del calendario. */
-function vMonth() {
-  const { y, m } = monInit(), a = dayOf(y, m, 1), b = dayOf(y, m, dim(y, m)), t = today();
-  const ev = dayEvents(a, b);
-  const parts_ = {};
-  for (const p of PLAN) for (const l of p.lines) (parts_[l.key] = parts_[l.key] || []).push(l);
-  const status = (it, d) => {
-    const ls = parts_[it.id + '|' + fromDay(d)];
-    if (!ls || !ls.length) return d < t ? 'old' : 'pend';
-    if (ls.some(l => l.skip)) return 'skip';
-    const done = ls.filter(l => S.done[l.pk]).length;
-    return done === ls.length ? 'done' : done ? 'part' : 'pend';
+/* Todo lo de un mes: ingresos y pagos con su estado (hecho, una parte, pendiente, vencido) y los gastos anotados. */
+function monthData(y, m) {
+  const a = dayOf(y, m, 1), b = dayOf(y, m, dim(y, m)), t = today(), ev = dayEvents(a, b);
+  const byKey = {};
+  PLAN.forEach((p, i) => { for (const l of p.lines) (byKey[l.key] = byKey[l.key] || []).push({ l, i }); });
+  const info = (it, d) => {
+    const ls = byKey[it.id + '|' + fromDay(d)] || [];
+    if (!ls.length) return { st: 'old', paid: 0, ls };
+    if (ls.some(x => x.l.skip)) return { st: 'skip', paid: 0, ls };
+    const paid = round2(ls.filter(x => S.done[x.l.pk]).reduce((s2, x) => s2 + x.l.part, 0)), n = ls.filter(x => S.done[x.l.pk]).length;
+    return { st: n === ls.length ? 'done' : n ? 'part' : d < t ? 'late' : 'pend', paid, ls };
   };
   const ins = [], outs = [];
-  Object.entries(ev).forEach(([d, e]) => { d = +d; e.ins.forEach(x => ins.push({ ...x, d })); e.outs.forEach(x => outs.push({ ...x, d })); });
+  Object.entries(ev).forEach(([d, e]) => { d = +d; e.ins.forEach(x => ins.push({ ...x, d, ...info(x.it, d) })); e.outs.forEach(x => outs.push({ ...x, d, ...info(x.it, d) })); });
   ins.sort((p, q) => p.d - q.d); outs.sort((p, q) => p.d - q.d);
-  const gastos = S.tx.filter(x => x.kind === 'gasto' && toDay(x.date) >= a && toDay(x.date) <= b);
-  const tin = round2(ins.reduce((s2, x) => s2 + x.amount, 0)), tout = round2(outs.reduce((s2, x) => s2 + x.amount, 0)), tg = round2(gastos.reduce((s2, x) => s2 - x.amount, 0));
-  const qs = PLAN.map((p, i) => ({ p, i })).filter(({ p }) => p.end >= a && p.start <= b);
-  const tsave = round2(qs.filter(({ p }) => p.start >= a).reduce((s2, { p }) => s2 + p.save, 0));
-  const free = round2(tin - tout - tg - tsave);
-  const paidAmt = round2(outs.filter(x => status(x.it, x.d) === 'done').reduce((s2, x) => s2 + x.amount, 0));
-  const tagOf = st => ({ done: '<span class="tag ok">Pagado</span>', part: '<span class="tag save">Una parte</span>', skip: '<span class="tag">Omitido</span>', old: '', pend: '' }[st]);
+  const gastos = S.tx.filter(x => x.kind === 'gasto' && toDay(x.date) >= a && toDay(x.date) <= b).sort((p, q) => p.date.localeCompare(q.date));
+  const sum = (l, f) => round2(l.reduce((s2, x) => s2 + f(x), 0));
+  const tin = sum(ins, x => x.amount), tout = sum(outs, x => x.amount), tg = sum(gastos, x => -x.amount);
+  const gotIn = sum(ins, x => x.st === 'done' ? x.amount : x.paid), paidOut = sum(outs, x => x.st === 'done' ? x.amount : x.paid);
+  /* Lo de antes de empezar a usar la app (o lo omitido) no se puede marcar: no cuenta como pendiente. */
+  const off = x => x.st === 'old' || x.st === 'skip';
+  const dueOut = round2(sum(outs.filter(x => !off(x)), x => x.amount) - paidOut), dueIn = round2(sum(ins.filter(x => !off(x)), x => x.amount) - gotIn);
+  const nOut = outs.filter(x => !off(x)).length, nDone = outs.filter(x => x.st === 'done').length, nLate = outs.filter(x => x.st === 'late').length;
+  return { a, b, ins, outs, gastos, tin, tout, tg, gotIn, paidOut, dueOut, dueIn, nOut, nDone, nLate };
+}
+function monthListsHtml(md, { gastosByCat = false } = {}) {
+  const tag = (x, kind) => ({
+    done: `<span class="tag ok">${kind === 'in' ? 'Recibido' : 'Pagado'}</span>`,
+    part: `<span class="tag save">Pagado ${money(x.paid)}</span>`,
+    late: `<span class="tag late">${kind === 'in' ? 'Sin marcar' : 'Vencido'}</span>`,
+    pend: '<span class="tag pay">Pendiente</span>', skip: '<span class="tag">Omitido</span>', old: '<span class="tag">Antes de usar la app</span>' }[x.st]);
+  const row = (x, kind) => {
+    const one = x.ls.length === 1 && !x.ls[0].l.skip, l = one ? x.ls[0].l : null;
+    if (l) LINES[l.pk] = l;
+    const open = x.ls.find(y => !S.done[y.l.pk]) || x.ls[0];
+    const lead = l ? `<button class="check" data-act="toggle" data-pk="${esc(l.pk)}" aria-label="${x.st === 'done' ? 'Desmarcar' : 'Marcar como hecho'}">${checkSvg}</button>`
+      : `<span class="emo">${kind === 'in' ? emo(x.it.category) : emo(x.it.category, x.it.sub)}</span>`;
+    const act = l ? `data-act="line" data-pk="${esc(l.pk)}"` : open ? `data-act="openP" data-i="${open.i}"` : `data-act="editItem" data-id="${x.it.id}"`;
+    return `<div class="row ${x.st === 'done' ? 'done' : ''}" ${act} role="button" tabindex="0">${lead}
+      <span class="grow"><div class="t">${l ? (kind === 'in' ? emo(x.it.category) : emo(x.it.category, x.it.sub)) + ' ' : ''}${esc(x.it.name)}</div><div class="s">${tag(x, kind)}${fd(x.d)}${x.ls.length > 1 ? ` · en ${x.ls.length} partes` : ''}</div></span>
+      <span class="a num ${kind === 'in' ? 'in' : ''}">${money(x.amount, kind === 'in')}</span></div>`;
+  };
   const byCat = {};
-  gastos.forEach(g => { const c = SUBS[g.category] ? g.category : 'Otros'; byCat[c] = round2((byCat[c] || 0) - g.amount); });
+  md.gastos.forEach(g => { const c = SUBS[g.category] ? g.category : 'Otros'; byCat[c] = round2((byCat[c] || 0) - g.amount); });
+  const gastosHtml = !md.gastos.length ? '<div class="empty">Todavía no anotas gastos este mes</div>'
+    : gastosByCat ? Object.entries(byCat).sort((p, q) => q[1] - p[1]).map(([c, v]) => `<div class="row"><span class="emo">${EMO[c] || '📦'}</span><span class="grow"><div class="t">${esc(c)}</div></span><span class="a num">${money(v)}</span></div>`).join('')
+    : md.gastos.map(g => `<button class="row" data-act="gasto" data-id="${g.id}"><span class="emo">${emo(g.category, g.sub)}</span><span class="grow"><div class="t">${esc(g.note || g.sub || g.category || 'Gasto')}</div><div class="s">${fd(toDay(g.date))} · ${esc(catLabel(g.category, g.sub))}</div></span><span class="a num">${money(-g.amount)}</span></button>`).join('');
+  return `
+  <div class="sec"><span>Ingresos</span><span class="num">${money(md.tin)}</span></div>
+  <div class="list">${md.ins.length ? md.ins.map(x => row(x, 'in')).join('') : '<div class="empty">Sin ingresos este mes</div>'}</div>
+  <div class="sec"><span>Pagos</span><span class="num">${money(md.tout)}</span></div>
+  <div class="list">${md.outs.length ? md.outs.map(x => row(x, 'out')).join('') : '<div class="empty">Sin pagos este mes</div>'}</div>
+  <div class="sec"><span>Gastos anotados</span><span class="num">${money(md.tg)}</span></div>
+  <div class="list">${gastosHtml}
+    <button class="row" data-act="view" data-view="cats"><span class="emo">📊</span><span class="grow"><div class="t" style="color:var(--accent)">Ver gastos por categoría</div></span>${chev('r')}</button></div>`;
+}
+function vMonth() {
+  const { y, m } = monInit(), md = monthData(y, m);
+  LINES = {};
+  const qs = PLAN.map((p, i) => ({ p, i })).filter(({ p }) => p.end >= md.a && p.start <= md.b);
+  const tsave = round2(qs.filter(({ p }) => p.start >= md.a).reduce((s2, { p }) => s2 + p.save, 0));
+  const free = round2(md.tin - md.tout - md.tg - tsave);
   return `
   ${appbar()}
   <div class="top"><div><p class="eyebrow">${hello()}</p><h1>Mi mes</h1></div></div>
@@ -778,25 +816,17 @@ function vMonth() {
     <div class="lbl">Te queda en el mes</div>
     <div class="big num ${free < 0 ? 'neg' : 'pos'}">${money(free)}</div>
     <div class="stats four">
-      <div class="stat"><span>Recibes</span><b class="num" style="color:var(--accent)">${money(tin)}</b></div>
-      <div class="stat"><span>Pagos</span><b class="num">${money(tout)}</b></div>
-      <div class="stat"><span>Gastos</span><b class="num">${money(tg)}</b></div>
+      <div class="stat"><span>Recibes</span><b class="num" style="color:var(--accent)">${money(md.tin)}</b></div>
+      <div class="stat"><span>Pagos</span><b class="num">${money(md.tout)}</b></div>
+      <div class="stat"><span>Gastos</span><b class="num">${money(md.tg)}</b></div>
       <div class="stat"><span>Ahorro</span><b class="num">${money(tsave)}</b></div>
     </div>
-    ${tout > 0 ? `<div class="progress"><i style="width:${Math.min(100, Math.round(paidAmt / tout * 100))}%"></i></div><div class="progress-l"><span>Pagado ${money(paidAmt)}</span><span>Falta ${money(tout - paidAmt)}</span></div>` : ''}
+    ${md.nOut ? `<div class="progress"><i style="width:${Math.min(100, Math.round(md.paidOut / (md.paidOut + md.dueOut || 1) * 100))}%"></i></div><div class="progress-l"><span>Pagado ${money(md.paidOut)}</span><span>Falta ${money(md.dueOut)}</span></div>` : ''}
   </div>
   ${qs.length ? `<div class="sec"><span>Quincenas de este mes</span></div><div class="list">${qs.map(({ p, i }) => `<button class="row" data-act="openP" data-i="${i}"><span class="emo">🗓️</span>
     <span class="grow"><div class="t">${fds(p.start)} – ${fds(p.end)}</div><div class="s">Recibes ${money(p.income)} · pagas ${money(p.out)}</div></span>
     <span class="a num ${p.free < 0 ? '' : 'in'}" style="${p.free < 0 ? 'color:var(--red)' : ''}">${money(p.free)}<small>libre</small></span></button>`).join('')}</div>` : ''}
-  <div class="sec"><span>Ingresos</span><span class="num">${money(tin)}</span></div>
-  <div class="list">${ins.length ? ins.map(x => { const st = status(x.it, x.d); return `<button class="row ${st === 'done' ? 'done' : ''}" data-act="editItem" data-id="${x.it.id}"><span class="emo">${emo(x.it.category)}</span>
-    <span class="grow"><div class="t">${esc(x.it.name)}</div><div class="s">${st === 'done' ? '<span class="tag ok">Recibido</span>' : ''}${fd(x.d)}</div></span><span class="a num in">${money(x.amount, true)}</span></button>`; }).join('') : '<div class="empty">Sin ingresos este mes</div>'}</div>
-  <div class="sec"><span>Pagos del mes</span><span class="num">${money(tout)}</span></div>
-  <div class="list">${outs.length ? outs.map(x => { const st = status(x.it, x.d); return `<button class="row ${st === 'done' ? 'done' : ''}" data-act="editItem" data-id="${x.it.id}"><span class="emo">${emo(x.it.category, x.it.sub)}</span>
-    <span class="grow"><div class="t">${esc(x.it.name)}</div><div class="s">${tagOf(st)}${st === 'pend' && x.d < t ? '<span class="tag late">Vencido</span>' : ''}Vence ${fd(x.d)}</div></span><span class="a num">${money(x.amount)}</span></button>`; }).join('') : '<div class="empty">Sin pagos este mes</div>'}</div>
-  <div class="sec"><span>Gastos del mes</span><span class="num">${money(tg)}</span></div>
-  <div class="list">${Object.keys(byCat).length ? Object.entries(byCat).sort((p, q) => q[1] - p[1]).map(([c, v]) => `<div class="row"><span class="emo">${EMO[c] || '📦'}</span><span class="grow"><div class="t">${esc(c)}</div></span><span class="a num">${money(v)}</span></div>`).join('') : '<div class="empty">Todavía no anotas gastos este mes</div>'}
-    <button class="row" data-act="view" data-view="cats"><span class="emo">📊</span><span class="grow"><div class="t" style="color:var(--accent)">Ver gastos por categoría</div></span>${chev('r')}</button></div>`;
+  ${monthListsHtml(md, { gastosByCat: true })}`;
 }
 const periodName = (i, cur) => i === cur ? 'Quincena actual' : i === cur + 1 ? 'Próxima quincena' : i < cur ? 'Quincena pasada' : `En ${i - cur} quincenas`;
 /* Lo que se recibe, se paga y se guarda en una quincena, listo para mostrar. */
@@ -1333,7 +1363,20 @@ function vCal() {
   <div class="sec"><span>${cap(fd(CALDAY))}</span>${pi >= 0 ? `<button class="chip" data-act="sel" data-i="${pi}" data-go="home">Ver quincena</button>` : ''}</div>
   ${pi >= 0 ? `<p class="hint" style="margin-top:-4px;margin-bottom:8px">Quincena del ${fds(PLAN[pi].start)} al ${fds(PLAN[pi].end)} · te queda libre <b>${money(PLAN[pi].free)}</b></p>` : ''}
   <div class="list">${rows || '<div class="empty">Nada este día</div>'}
-    <button class="row" data-act="add" data-date="${fromDay(CALDAY)}"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar en este día</div></span></button></div>`;
+    <button class="row" data-act="add" data-date="${fromDay(CALDAY)}"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar en este día</div></span></button></div>
+  ${(() => {
+    LINES = {};
+    const md = monthData(y, m);
+    return `<div class="month-sum"><h2>Resumen de ${MONTHS_L[m - 1]}</h2>
+      <div class="stats four">
+        <div class="stat card"><span>Pagado</span><b class="num">${money(md.paidOut)}</b></div>
+        <div class="stat card"><span>Falta pagar</span><b class="num" style="color:${md.dueOut > 0 ? 'var(--amber)' : 'inherit'}">${money(md.dueOut)}</b></div>
+        <div class="stat card"><span>Recibido</span><b class="num" style="color:var(--accent)">${money(md.gotIn)}</b></div>
+        <div class="stat card"><span>Por recibir</span><b class="num">${money(md.dueIn)}</b></div>
+      </div>
+      ${md.nOut ? `<div class="progress"><i style="width:${Math.min(100, Math.round(md.paidOut / (md.paidOut + md.dueOut || 1) * 100))}%"></i></div><div class="progress-l"><span>${md.nDone} de ${md.nOut} pagos hechos</span><span>${md.nLate ? `<b style="color:var(--red)">${md.nLate} vencido${md.nLate > 1 ? 's' : ''}</b>` : ''}</span></div>` : ''}
+      ${monthListsHtml(md)}</div>`;
+  })()}`;
 }
 
 /* ---------- herramientas ---------- */
@@ -2113,7 +2156,7 @@ document.addEventListener('click', e => {
     case 'authCancel': AUTH.migrate = false; AUTH.mode = 'login'; AUTH.err = ''; render(); break;
     case 'useLocal': localStorage.setItem(LOCAL_FLAG, '1'); AUTH.force = false; AUTH.err = ''; render(); break;
     case 'hmode': if (HMODE !== d.m) navPush(); HMODE = d.m; render(); window.scrollTo(0, 0); break;
-    case 'openP': navPush(); SEL = +d.i; HMODE = 'one'; render(); window.scrollTo(0, 0); break;
+    case 'openP': navPush(); SEL = +d.i; HMODE = 'one'; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'navBack': navBack(); break;
     case 'navFwd': navFwd(); break;
     case 'refresh':

@@ -372,3 +372,6 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .card-bar{max-width:160px;margin-top:5px}
 .card-bar i{background:var(--red)}
 .list.ops .row{font-size:15px;line-height:1.4}
+.month-sum{margin-top:26px;padding-top:18px;border-top:1px solid var(--line)}
+.month-sum h2{font-size:22px;letter-spacing:-.02em;margin:0 2px 12px}
+.month-sum .progress{margin-top:12px}
