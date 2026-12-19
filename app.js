@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -927,10 +927,12 @@ function vMonth() {
   </div>
   ${balanceBtn()}
   ${qs.length ? `<div class="sec"><span>Quincenas de este mes</span></div><div class="list">${qs.map(({ p, i }) => `<button class="row" data-act="openP" data-i="${i}"><span class="emo">🗓️</span>
-    <span class="grow"><div class="t">${fds(p.start)} – ${fds(p.end)}</div><div class="s">Recibes ${money(p.income)} · pagas ${money(p.out)}</div></span>
+    <span class="grow"><div class="t">${payday(p) != null ? 'Pago: ' + fd(payday(p)) : 'Sin día de pago'}</div><div class="s">Cubre del ${fds(p.start)} al ${fds(p.end)} · recibes ${money(p.income)} · pagas ${money(p.out)}</div></span>
     <span class="a num ${p.free < 0 ? '' : 'in'}" style="${p.free < 0 ? 'color:var(--red)' : ''}">${money(p.free)}<small>libre</small></span></button>`).join('')}</div>` : ''}
   ${monthListsHtml(md, { gastosByCat: true })}`;
 }
+/* Día en que llega el ingreso principal de una quincena (o el primero que haya). */
+const payday = p => { const l = p.lines.find(x => x.kind === 'in' && !x.skip && x.it.primary) || p.lines.find(x => x.kind === 'in' && !x.skip); return l ? l.due : null; };
 const periodName = (i, cur) => i === cur ? 'Quincena actual' : i === cur + 1 ? 'Próxima quincena' : i < cur ? 'Quincena pasada' : `En ${i - cur} quincenas`;
 /* Lo que se recibe, se paga y se guarda en una quincena, listo para mostrar. */
 function periodBrief(p) {
@@ -950,7 +952,7 @@ function vUpcoming(cur) {
   const cards = list.map((p, k) => {
     const i = cur + k, b = periodBrief(p);
     return `<div class="qcard card">
-      <div class="qh"><div><b>${periodName(i, cur)}</b><small>${fds(p.start)} – ${fds(p.end)}</small></div>
+      <div class="qh"><div><b>${payday(p) != null ? 'Día de pago: ' + fd(payday(p)) : `Del ${fds(p.start)} al ${fds(p.end)}`}</b><small>${periodName(i, cur)} · cubre del ${fds(p.start)} al ${fds(p.end)}</small></div>
         <div class="qfree"><small>Te queda</small><b class="num ${p.free < 0 ? 'neg' : 'pos'}">${money(p.free)}</b></div></div>
       <div class="qsec"><span>💵 Recibes</span><b class="num in">${money(p.income)}</b></div>
       ${b.inHtml}
