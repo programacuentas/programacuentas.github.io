@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -232,6 +232,7 @@ function syncErr(e) {
   setSync(navigator.onLine === false || e instanceof TypeError ? 'offline' : 'error');
 }
 function endSession(keepData) {
+  navReset();
   if (!keepData) localStorage.removeItem(dataKey());
   localStorage.removeItem(SESS_KEY);
   SESSION = null; S = clone(DEFAULT); SYNC.dirty = false;
@@ -540,12 +541,19 @@ function hello() {
   if (!n) return 'Quincenas';
   return (h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches') + ', ' + esc(n);
 }
-function appbar(back) {
-  const n = S.profile.name;
+const refreshSvg = '<svg viewBox="0 0 24 24" width="19" height="19"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function appbar() {
   return `<div class="appbar">
-    ${back ? `<button class="icon-btn" data-act="view" data-view="${back}" aria-label="Volver">${chev('l')}</button>` : `<button class="icon-btn" data-act="menu" aria-label="Abrir menú">${menuSvg}</button>`}
-    <button class="brand" data-act="view" data-view="start"><img src="icons/icon.svg" alt=""><span>Mis Cuentas</span></button>
-    <button class="avatar" data-act="profile" aria-label="Mi perfil">${avatarInner()}${SESSION ? `<i class="sdot ${SYNC.state}"></i>` : ''}</button></div>`;
+    <div class="ab-side">
+      <button class="icon-btn sm" data-act="menu" aria-label="Abrir menú">${menuSvg}</button>
+      <button class="icon-btn sm" data-act="navBack" aria-label="Atrás" ${NAV.back.length ? '' : 'disabled'}>${chev('l')}</button>
+      <button class="icon-btn sm" data-act="navFwd" aria-label="Adelante" ${NAV.fwd.length ? '' : 'disabled'}>${chev('r')}</button>
+    </div>
+    <button class="brand" data-act="view" data-view="start" aria-label="Inicio"><img src="icons/icon.svg" alt=""><span>Mis Cuentas</span></button>
+    <div class="ab-side">
+      <button class="icon-btn sm" data-act="refresh" aria-label="Actualizar">${refreshSvg}</button>
+      <button class="avatar" data-act="profile" aria-label="Mi perfil">${avatarInner()}${SESSION ? `<i class="sdot ${SYNC.state}"></i>` : ''}</button>
+    </div></div>`;
 }
 
 function render() {
@@ -607,6 +615,7 @@ function vStart() {
     <div class="sh-hi">${hi}${n ? ', ' + esc(n) : ''}</div>
     <div class="sh-date">${cap(longDate(t))}</div>
   </div>
+  ${(() => { const nb = S.accounts.filter(a => a.needsBalance); return nb.length ? `<button class="note warn" data-act="view" data-view="accounts" style="margin:0 0 12px"><span>🏦</span><span>Pon cuánto tienes hoy en <b>${nb.map(a => esc(a.name)).join('</b> y <b>')}</b>: entra a Cuentas, toca la cuenta y luego <b>Ajustar saldo</b>.</span></button>` : ''; })()}
   ${sum}
   <div class="tools start-tiles">${START_TILES.map(([act, v, e, name, sub]) => `<button class="tool" data-act="${act}" ${v ? `data-view="${v}"` : ''}><span class="ti">${e}</span><b>${name}</b><small>${sub}</small></button>`).join('')}</div>
   <div class="list" style="margin-top:12px">
@@ -794,7 +803,7 @@ function briefSheet(i) {
     <button type="button" class="btn block" data-sa="next">Ver las próximas quincenas</button>`,
   {
     onMount(f, close) {
-      f.addEventListener('click', e => { if (e.target.closest('[data-sa="next"]')) { close(); HMODE = 'next'; go('home'); } });
+      f.addEventListener('click', e => { if (e.target.closest('[data-sa="next"]')) { close(); navPush(); HMODE = 'next'; VIEW = 'home'; render(); window.scrollTo(0, 0); } });
     },
   });
 }
@@ -860,7 +869,7 @@ function vAccounts() {
   <div class="sec"><span>Mis cuentas</span></div>
   <div class="list">
     ${S.accounts.map(a => { const b = balance(a.id); return `<button class="row" data-act="account" data-id="${a.id}"><span class="emo">${accEmo(a.type)}</span>
-      <span class="grow"><div class="t">${esc(a.name)}</div><div class="s">${(ACC_TYPES.find(x => x[0] === a.type) || ACC_TYPES[4])[1]}</div></span>
+      <span class="grow"><div class="t">${esc(a.name)}</div><div class="s">${a.needsBalance ? '<span class="tag pay">Pon tu saldo</span>' : ''}${(ACC_TYPES.find(x => x[0] === a.type) || ACC_TYPES[4])[1]}</div></span>
       <span class="a num" style="${b < 0 ? 'color:var(--red)' : ''}">${money(b)}</span></button>`; }).join('')}
     <button class="row" data-act="newAccount"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar cuenta</div></span></button>
   </div>
@@ -1001,7 +1010,7 @@ async function doAuth(f) {
     Object.assign(AUTH, { mode: 'login', force: false, migrate: false, busy: false, err: '', user: '' });
     INVITE = null;
     if (location.search) history.replaceState(null, '', location.pathname);
-    SEL = null; VIEW = 'start'; ANIM_T0 = Date.now(); render(); window.scrollTo(0, 0); toast(welcome);
+    navReset(); SEL = null; VIEW = 'start'; ANIM_T0 = Date.now(); render(); window.scrollTo(0, 0); toast(welcome);
   } catch (e) { fail(authMsg(e)); }
 }
 async function loadInvite(code) {
@@ -1456,7 +1465,24 @@ function openMenu() {
     go(g);
   });
 }
-function go(view) { VIEW = view; if (view === 'home') SEL = null; render(); window.scrollTo(0, 0); }
+/* Historial propio de pantallas (en el iPhone instalada no hay botón de atrás del navegador). */
+const NAV = { back: [], fwd: [] };
+const navState = () => ({ VIEW, SEL, HMODE });
+function navPush() {
+  const cur = navState(), last = NAV.back[NAV.back.length - 1];
+  if (last && last.VIEW === cur.VIEW && last.SEL === cur.SEL && last.HMODE === cur.HMODE) return;
+  NAV.back.push(cur); if (NAV.back.length > 60) NAV.back.shift();
+  NAV.fwd = [];
+}
+function navApply(st) { VIEW = st.VIEW; SEL = st.SEL; HMODE = st.HMODE; render(); window.scrollTo(0, 0); }
+function navBack() { if (!NAV.back.length) return; NAV.fwd.push(navState()); navApply(NAV.back.pop()); }
+function navFwd() { if (!NAV.fwd.length) return; NAV.back.push(navState()); navApply(NAV.fwd.pop()); }
+const navReset = () => { NAV.back = []; NAV.fwd = []; };
+function go(view) {
+  const nextSel = view === 'home' ? null : SEL;
+  if (view !== VIEW || nextSel !== SEL) navPush();
+  VIEW = view; SEL = nextSel; render(); window.scrollTo(0, 0);
+}
 function profileSheet() {
   openSheet('Mi perfil', `
     <div class="prof-hero"><span class="avatar xl" id="pav">${avatarInner()}</span></div>
@@ -1760,9 +1786,9 @@ function accountSheet(a) {
           const v = prompt(`Saldo real de “${a.name}” hoy:`, balance(a.id));
           if (v == null) return;
           const diff = round2(num(v) - balance(a.id));
-          if (Math.abs(diff) < 0.005) return;
-          S.tx.push({ id: uid(), date: fromDay(today()), amount: diff, accountId: a.id, kind: 'ajuste', note: 'Ajuste de saldo' });
-          save(); close(); render(); toast('Saldo ajustado');
+          delete a.needsBalance;
+          if (Math.abs(diff) >= 0.005) S.tx.push({ id: uid(), date: fromDay(today()), amount: diff, accountId: a.id, kind: 'ajuste', note: 'Ajuste de saldo' });
+          save(); close(); render(); toast('Saldo guardado');
         }
         if (b.dataset.sa === 'transfer') { close(); setTimeout(() => transferSheet(a.id), 180); }
         if (b.dataset.sa === 'delete') {
@@ -1865,7 +1891,7 @@ document.addEventListener('click', e => {
   const d = el.dataset;
   switch (d.act) {
     case 'view': go(d.view); break;
-    case 'sel': { const i = +d.i; if (i >= 0 && i < PLAN.length) { SEL = i; if (d.go) { VIEW = d.go; render(); window.scrollTo(0, 0); } else render(); } break; }
+    case 'sel': { const i = +d.i; if (i >= 0 && i < PLAN.length) { if (d.go) { navPush(); SEL = i; VIEW = d.go; render(); window.scrollTo(0, 0); } else { SEL = i; render(); } } break; }
     case 'toggle': toggleLine(d.pk); break;
     case 'line': if (LINES[d.pk]) lineSheet(LINES[d.pk]); break;
     case 'add': {
@@ -1879,15 +1905,22 @@ document.addEventListener('click', e => {
       break;
     }
     case 'menu': openMenu(); break;
-    case 'goQ': HMODE = 'one'; SEL = null; go('home'); break;
+    case 'goQ': navPush(); HMODE = 'one'; SEL = null; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'replayEmo': ANIM_T0 = Date.now(); render(); break;
-    case 'goNext': HMODE = 'next'; go('home'); break;
+    case 'goNext': navPush(); HMODE = 'next'; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'quickGasto': gastoSheet(null, fromDay(today())); break;
     case 'authMode': AUTH.mode = d.m; AUTH.err = ''; render(); break;
     case 'authCancel': AUTH.migrate = false; AUTH.mode = 'login'; AUTH.err = ''; render(); break;
     case 'useLocal': localStorage.setItem(LOCAL_FLAG, '1'); AUTH.force = false; AUTH.err = ''; render(); break;
-    case 'hmode': HMODE = d.m; render(); window.scrollTo(0, 0); break;
-    case 'openP': SEL = +d.i; HMODE = 'one'; render(); window.scrollTo(0, 0); break;
+    case 'hmode': if (HMODE !== d.m) navPush(); HMODE = d.m; render(); window.scrollTo(0, 0); break;
+    case 'openP': navPush(); SEL = +d.i; HMODE = 'one'; render(); window.scrollTo(0, 0); break;
+    case 'navBack': navBack(); break;
+    case 'navFwd': navFwd(); break;
+    case 'refresh':
+      sessionStorage.setItem('mc-nav', JSON.stringify({ ...navState(), y: window.scrollY }));
+      el.classList.add('spin');
+      (SESSION && SYNC.dirty ? push().catch(() => {}) : Promise.resolve()).then(() => location.reload());
+      break;
     case 'brief': briefSheet(+d.i); break;
     case 'profile': profileSheet(); break;
     case 'calday': CALDAY = +d.d; render(); break;
@@ -1963,6 +1996,16 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
   const inv = new URLSearchParams(location.search).get('invitacion');
   if (HAS_CLOUD && inv && !SESSION) { AUTH.force = true; loadInvite(inv); }
   else if (inv && SESSION) { history.replaceState(null, '', location.pathname); setTimeout(() => toast('Ya tienes una sesión abierta. Para usar esa invitación, cierra sesión primero.'), 600); }
+}
+{
+  let back = null;
+  try { back = JSON.parse(sessionStorage.getItem('mc-nav')); } catch (e) { back = null; }
+  if (back) {
+    sessionStorage.removeItem('mc-nav');
+    VIEW = back.VIEW || 'start'; SEL = back.SEL ?? null; HMODE = back.HMODE || 'one';
+    ANIM_T0 = 0;
+    setTimeout(() => { window.scrollTo(0, back.y || 0); toast(SESSION ? 'Actualizado con la nube' : 'Actualizado'); }, 60);
+  }
 }
 render();
 if (SESSION) pull();
