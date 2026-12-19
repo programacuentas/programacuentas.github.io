@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '2.0.1';
+const VERSION = '2.1.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -411,16 +411,21 @@ function computePlan() {
     return -1;
   };
   const flex = [];
+  const payI = payItem(), extraNext = S.settings.extraNext !== false;
   for (const it of S.items) {
     for (const d of occurrences(it, from, to)) {
       const key = it.id + '|' + fromDay(d);
       const ov = S.ov[key] || {};
-      const pi = find(d);
+      let pi = find(d);
       if (pi < 0) continue;
-      const pk = key + '@' + fromDay(P[pi].start);
+      /* Un ingreso extra que llega entre dos días de pago cuenta en la quincena siguiente (la actual ya estaba presupuestada). */
+      if (it.kind === 'in' && it !== payI && extraNext && d !== P[pi].start && pi + 1 < P.length) pi += 1;
+      let pk = key + '@' + fromDay(P[pi].start);
+      /* Si ya se había marcado en otra quincena, se conserva esa marca. */
+      if (it.kind === 'in' && !S.done[pk]) { const old = Object.keys(S.done).find(k => k.startsWith(key + '@')); if (old) pk = old; }
       if (ov.skip) { P[pi].lines.push({ it, due: d, key, pk, kind: it.kind, amount: 0, part: 0, skip: true }); continue; }
       const amount = ov.amount != null ? ov.amount : it.amount;
-      if (it.kind === 'in') { if (!it.maybe || S.done[pk]) P[pi].income += amount; P[pi].lines.push({ it, due: d, key, pk, kind: 'in', amount, part: amount, maybe: !!it.maybe }); }
+      if (it.kind === 'in') { if (!it.maybe || S.done[pk]) P[pi].income += amount; P[pi].lines.push({ it, due: d, key, pk, kind: 'in', amount, part: amount, maybe: !!it.maybe, moved: it !== payI && extraNext && find(d) !== pi }); }
       else if (S.settings.balance && it.flexible && !ov.noSplit) flex.push({ it, due: d, key, amount, pi });
       else { P[pi].out += amount; P[pi].lines.push({ it, due: d, key, pk, kind: 'out', amount, part: amount }); }
     }
@@ -860,7 +865,7 @@ function lineRow(l) {
   const amt = l.skip ? 0 : l.part;
   let tags = '', sub = '';
   if (l.skip) sub = 'Omitido esta vez';
-  else if (l.kind === 'in') sub = (l.maybe && !done ? '<span class="tag maybe">🎯 Si llega</span>' : '') + (done ? 'Recibido · ' : '') + fd(l.due) + (l.maybe && !done ? ' · márcalo si lo recibiste' : l.it.accountId ? ' · ' + esc(accName(l.it.accountId)) : '');
+  else if (l.kind === 'in') sub = (l.maybe && !done ? '<span class="tag maybe">🎯 Si llega</span>' : '') + (done ? 'Recibido · ' : '') + (l.moved ? 'llega el ' : '') + fd(l.due) + (l.maybe && !done ? ' · márcalo si lo recibiste' : l.it.accountId ? ' · ' + esc(accName(l.it.accountId)) : '');
   else {
     if (l.split && !l.isDue) tags = `<span class="tag save">Apartar</span>`;
     else if (l.split) tags = `<span class="tag pay">Pagar</span>`;
@@ -1236,6 +1241,14 @@ function vSettings() {
       ${[2, 3, 4].map(n => `<option value="${n}" ${st.split == n ? 'selected' : ''}>${n} quincenas</option>`).join('')}</select></label>
   </div>
   <p class="hint">“Dejar lo libre parejo” pone más del pago en la quincena que tiene más plata disponible. “Partes iguales” lo divide en partes del mismo valor.</p>
+
+  <div class="sec"><span>Ingresos extra (bonos, cheques)</span></div>
+  <div class="group">
+    <label class="field"><span>Cuentan en</span><select data-set="extraNext">
+      <option value="next" ${st.extraNext !== false ? 'selected' : ''}>La quincena siguiente</option>
+      <option value="same" ${st.extraNext === false ? 'selected' : ''}>La quincena en que llegan</option></select></label>
+  </div>
+  <p class="hint">Para lo que llega entre dos días de pago. Tu sueldo principal siempre abre su propia quincena, y en Mi mes todo cuenta por la fecha en que llega.</p>
 
   <div class="sec"><span>General</span></div>
   <div class="group">
@@ -2540,7 +2553,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const k = e.target.dataset && e.target.dataset.set; if (!k) return;
   const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-  S.settings[k] = k === 'split' ? +v : v;
+  S.settings[k] = k === 'split' ? +v : k === 'extraNext' ? v === 'next' : v;
   save(); render();
 });
 document.addEventListener('submit', e => {
