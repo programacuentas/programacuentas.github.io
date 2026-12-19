@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -572,14 +572,16 @@ function currentIndex() { const t = today(); return Math.max(0, PLAN.findIndex(p
 const WD_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const longDate = n => { const p = parts(n); return `${WD_L[p.w]} ${p.d} de ${MONTHS_L[p.m - 1]}`; };
 const START_TILES = [
-  ['goQ', '', '🗓️', 'Mi quincena', 'Qué pagar y qué te queda'],
+  ['goQ', '', '💵', 'Mi quincena', 'Qué pagar y qué te queda'],
   ['goNext', '', '🔭', 'Próximas quincenas', 'Lo que viene'],
+  ['goMonth', '', '🗓️', 'Mi mes', 'Todo el mes de un vistazo'],
   ['quickGasto', '', '🛒', 'Anotar un gasto', 'Mercado, gasolina…'],
   ['view', 'cats', '📊', 'Mis gastos', 'Por categoría, mes a mes'],
   ['view', 'plan', '🧾', 'Mis pagos', 'Renta, servicios, créditos'],
   ['view', 'goals', '🐷', 'Mis ahorros', 'Metas por quincena'],
   ['view', 'cal', '📅', 'Calendario', 'Mes a mes'],
-  ['view', 'accounts', '🏦', 'Mis cuentas', 'Saldos y movimientos'],
+  ['view', 'accounts', '🏦', 'Mis cuentas', 'Saldos y tarjetas'],
+  ['view', 'tools', '🧰', 'Herramientas', 'Transporte, créditos…'],
 ];
 /* Animación del emoji al entrar: unos 5 segundos contando plata y después quieto. Solo CSS, sin imágenes. */
 let ANIM_T0 = Date.now(), HIDDEN_AT = 0;
@@ -615,11 +617,18 @@ function vStart() {
     <div class="sh-hi">${hi}${n ? ', ' + esc(n) : ''}</div>
     <div class="sh-date">${cap(longDate(t))}</div>
   </div>
+  ${(() => {
+    const t0 = parts(today()), due = S.accounts.filter(a => a.type === 'tarjeta' && a.payDay && cardInfo(a).owe > 0).map(a => {
+      let d = dayOf(t0.y, t0.m, Math.min(a.payDay, dim(t0.y, t0.m)));
+      if (d < today()) { const nx = shiftMonth(t0.y, t0.m, 1); d = dayOf(nx.y, nx.m, Math.min(a.payDay, dim(nx.y, nx.m))); }
+      return { a, d };
+    }).filter(x => x.d - today() <= 7);
+    return due.map(x => `<button class="note warn" data-act="account" data-id="${x.a.id}" style="margin:0 0 12px"><span>💳</span><span><b>${esc(x.a.name)}</b>: debes ${money(cardInfo(x.a).owe)} · se paga ${x.d === today() ? '<b>hoy</b>' : 'el ' + fd(x.d)}.</span></button>`).join('');
+  })()}
   ${(() => { const nb = S.accounts.filter(a => a.needsBalance); return nb.length ? `<button class="note warn" data-act="view" data-view="accounts" style="margin:0 0 12px"><span>🏦</span><span>Pon cuánto tienes hoy en <b>${nb.map(a => esc(a.name)).join('</b> y <b>')}</b>: entra a Cuentas, toca la cuenta y luego <b>Ajustar saldo</b>.</span></button>` : ''; })()}
   ${sum}
   <div class="tools start-tiles">${START_TILES.map(([act, v, e, name, sub]) => `<button class="tool" data-act="${act}" ${v ? `data-view="${v}"` : ''}><span class="ti">${e}</span><b>${name}</b><small>${sub}</small></button>`).join('')}</div>
   <div class="list" style="margin-top:12px">
-    <button class="row" data-act="view" data-view="tools"><span class="emo">🧰</span><span class="grow"><div class="t">Más herramientas</div><div class="s">Transporte, créditos, suscripciones</div></span>${chev('r')}</button>
     <button class="row" data-act="profile"><span class="emo">${S.profile.emoji ? esc(S.profile.emoji) : '👤'}</span><span class="grow"><div class="t">Mis datos</div><div class="s">Nombre, emoji${SESSION ? ' y PIN' : ''}</div></span>${chev('r')}</button>
     <button class="row" data-act="view" data-view="settings"><span class="emo">⚙️</span><span class="grow"><div class="t">Ajustes</div><div class="s">Moneda, balanceo, respaldo</div></span>${chev('r')}</button>
   </div>`;
@@ -631,6 +640,7 @@ function vHome() {
   const cur = currentIndex();
   if (SEL == null || SEL >= P.length) SEL = cur;
   if (HMODE === 'next') return vUpcoming(cur);
+  if (HMODE === 'month') return vMonth();
   const p = P[SEL];
   LINES = {};
   const ins = p.lines.filter(l => l.kind === 'in'), outs = p.lines.filter(l => l.kind === 'out');
@@ -733,7 +743,61 @@ function lineRow(l) {
     <span class="a num ${l.kind === 'in' ? 'in' : ''}">${right}</span></div>`;
 }
 
-const homeSeg = () => `<div class="seg home-seg"><button data-act="hmode" data-m="one" class="${HMODE === 'one' ? 'on' : ''}">Una quincena</button><button data-act="hmode" data-m="next" class="${HMODE === 'next' ? 'on' : ''}">Próximas quincenas</button></div>`;
+const homeSeg = () => `<div class="seg home-seg">${[['one', 'Quincena'], ['next', 'Próximas'], ['month', 'Mi mes']].map(([m, l]) => `<button data-act="hmode" data-m="${m}" class="${HMODE === m ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+/* Mi mes: lo que entra, lo que se paga, lo gastado y lo ahorrado en un mes del calendario. */
+function vMonth() {
+  const { y, m } = monInit(), a = dayOf(y, m, 1), b = dayOf(y, m, dim(y, m)), t = today();
+  const ev = dayEvents(a, b);
+  const parts_ = {};
+  for (const p of PLAN) for (const l of p.lines) (parts_[l.key] = parts_[l.key] || []).push(l);
+  const status = (it, d) => {
+    const ls = parts_[it.id + '|' + fromDay(d)];
+    if (!ls || !ls.length) return d < t ? 'old' : 'pend';
+    if (ls.some(l => l.skip)) return 'skip';
+    const done = ls.filter(l => S.done[l.pk]).length;
+    return done === ls.length ? 'done' : done ? 'part' : 'pend';
+  };
+  const ins = [], outs = [];
+  Object.entries(ev).forEach(([d, e]) => { d = +d; e.ins.forEach(x => ins.push({ ...x, d })); e.outs.forEach(x => outs.push({ ...x, d })); });
+  ins.sort((p, q) => p.d - q.d); outs.sort((p, q) => p.d - q.d);
+  const gastos = S.tx.filter(x => x.kind === 'gasto' && toDay(x.date) >= a && toDay(x.date) <= b);
+  const tin = round2(ins.reduce((s2, x) => s2 + x.amount, 0)), tout = round2(outs.reduce((s2, x) => s2 + x.amount, 0)), tg = round2(gastos.reduce((s2, x) => s2 - x.amount, 0));
+  const qs = PLAN.map((p, i) => ({ p, i })).filter(({ p }) => p.end >= a && p.start <= b);
+  const tsave = round2(qs.filter(({ p }) => p.start >= a).reduce((s2, { p }) => s2 + p.save, 0));
+  const free = round2(tin - tout - tg - tsave);
+  const paidAmt = round2(outs.filter(x => status(x.it, x.d) === 'done').reduce((s2, x) => s2 + x.amount, 0));
+  const tagOf = st => ({ done: '<span class="tag ok">Pagado</span>', part: '<span class="tag save">Una parte</span>', skip: '<span class="tag">Omitido</span>', old: '', pend: '' }[st]);
+  const byCat = {};
+  gastos.forEach(g => { const c = SUBS[g.category] ? g.category : 'Otros'; byCat[c] = round2((byCat[c] || 0) - g.amount); });
+  return `
+  ${appbar()}
+  <div class="top"><div><p class="eyebrow">${hello()}</p><h1>Mi mes</h1></div></div>
+  ${homeSeg()}
+  ${monthNav()}
+  <div class="card hero">
+    <div class="lbl">Te queda en el mes</div>
+    <div class="big num ${free < 0 ? 'neg' : 'pos'}">${money(free)}</div>
+    <div class="stats four">
+      <div class="stat"><span>Recibes</span><b class="num" style="color:var(--accent)">${money(tin)}</b></div>
+      <div class="stat"><span>Pagos</span><b class="num">${money(tout)}</b></div>
+      <div class="stat"><span>Gastos</span><b class="num">${money(tg)}</b></div>
+      <div class="stat"><span>Ahorro</span><b class="num">${money(tsave)}</b></div>
+    </div>
+    ${tout > 0 ? `<div class="progress"><i style="width:${Math.min(100, Math.round(paidAmt / tout * 100))}%"></i></div><div class="progress-l"><span>Pagado ${money(paidAmt)}</span><span>Falta ${money(tout - paidAmt)}</span></div>` : ''}
+  </div>
+  ${qs.length ? `<div class="sec"><span>Quincenas de este mes</span></div><div class="list">${qs.map(({ p, i }) => `<button class="row" data-act="openP" data-i="${i}"><span class="emo">🗓️</span>
+    <span class="grow"><div class="t">${fds(p.start)} – ${fds(p.end)}</div><div class="s">Recibes ${money(p.income)} · pagas ${money(p.out)}</div></span>
+    <span class="a num ${p.free < 0 ? '' : 'in'}" style="${p.free < 0 ? 'color:var(--red)' : ''}">${money(p.free)}<small>libre</small></span></button>`).join('')}</div>` : ''}
+  <div class="sec"><span>Ingresos</span><span class="num">${money(tin)}</span></div>
+  <div class="list">${ins.length ? ins.map(x => { const st = status(x.it, x.d); return `<button class="row ${st === 'done' ? 'done' : ''}" data-act="editItem" data-id="${x.it.id}"><span class="emo">${emo(x.it.category)}</span>
+    <span class="grow"><div class="t">${esc(x.it.name)}</div><div class="s">${st === 'done' ? '<span class="tag ok">Recibido</span>' : ''}${fd(x.d)}</div></span><span class="a num in">${money(x.amount, true)}</span></button>`; }).join('') : '<div class="empty">Sin ingresos este mes</div>'}</div>
+  <div class="sec"><span>Pagos del mes</span><span class="num">${money(tout)}</span></div>
+  <div class="list">${outs.length ? outs.map(x => { const st = status(x.it, x.d); return `<button class="row ${st === 'done' ? 'done' : ''}" data-act="editItem" data-id="${x.it.id}"><span class="emo">${emo(x.it.category, x.it.sub)}</span>
+    <span class="grow"><div class="t">${esc(x.it.name)}</div><div class="s">${tagOf(st)}${st === 'pend' && x.d < t ? '<span class="tag late">Vencido</span>' : ''}Vence ${fd(x.d)}</div></span><span class="a num">${money(x.amount)}</span></button>`; }).join('') : '<div class="empty">Sin pagos este mes</div>'}</div>
+  <div class="sec"><span>Gastos del mes</span><span class="num">${money(tg)}</span></div>
+  <div class="list">${Object.keys(byCat).length ? Object.entries(byCat).sort((p, q) => q[1] - p[1]).map(([c, v]) => `<div class="row"><span class="emo">${EMO[c] || '📦'}</span><span class="grow"><div class="t">${esc(c)}</div></span><span class="a num">${money(v)}</span></div>`).join('') : '<div class="empty">Todavía no anotas gastos este mes</div>'}
+    <button class="row" data-act="view" data-view="cats"><span class="emo">📊</span><span class="grow"><div class="t" style="color:var(--accent)">Ver gastos por categoría</div></span>${chev('r')}</button></div>`;
+}
 const periodName = (i, cur) => i === cur ? 'Quincena actual' : i === cur + 1 ? 'Próxima quincena' : i < cur ? 'Quincena pasada' : `En ${i - cur} quincenas`;
 /* Lo que se recibe, se paga y se guarda en una quincena, listo para mostrar. */
 function periodBrief(p) {
@@ -860,18 +924,34 @@ function vPlan() {
   ${oncePast.length ? `<div class="sec"><span>Únicos ya pasados</span></div><div class="list">${oncePast.slice(-20).reverse().map(row).join('')}</div>` : ''}`;
 }
 
+function cardInfo(a) {
+  const owe = Math.max(0, -balance(a.id)), lim = +a.limit || 0;
+  return { owe, lim, avail: lim ? round2(lim - owe) : null, pct: lim ? Math.min(100, Math.round(owe / lim * 100)) : 0 };
+}
 function vAccounts() {
-  const total = S.accounts.reduce((s, a) => s + balance(a.id), 0);
+  const cash = S.accounts.filter(a => a.type !== 'tarjeta'), cards = S.accounts.filter(a => a.type === 'tarjeta');
+  const have = round2(cash.reduce((s, a) => s + balance(a.id), 0)), owe = round2(cards.reduce((s, a) => s + cardInfo(a).owe, 0));
+  const accRow = a => { const b = balance(a.id); return `<button class="row" data-act="account" data-id="${a.id}"><span class="emo">${accEmo(a.type)}</span>
+      <span class="grow"><div class="t">${esc(a.name)}</div><div class="s">${a.needsBalance ? '<span class="tag pay">Pon tu saldo</span>' : ''}${(ACC_TYPES.find(x => x[0] === a.type) || ACC_TYPES[4])[1]}</div></span>
+      <span class="a num" style="${b < 0 ? 'color:var(--red)' : ''}">${money(b)}</span></button>`; };
+  const cardRow = a => { const c = cardInfo(a); return `<button class="row" data-act="account" data-id="${a.id}"><span class="emo">💳</span>
+      <span class="grow"><div class="t">${esc(a.name)}</div><div class="s">${a.needsBalance ? '<span class="tag pay">Pon tu deuda</span>' : ''}${c.lim ? `Disponible ${money(c.avail)} de ${money(c.lim)}` : 'Tarjeta de crédito'}${a.payDay ? ` · paga el ${a.payDay}` : ''}</div>
+      ${c.lim ? `<div class="hbar card-bar"><i style="width:${c.pct}%"></i></div>` : ''}</span>
+      <span class="a num" style="${c.owe > 0 ? 'color:var(--red)' : ''}">${c.owe > 0 ? money(c.owe) : money(0)}<small>${c.owe > 0 ? 'debes' : 'al día'}</small></span></button>`; };
   return `
   ${appbar()}
   <div class="top"><h1>Cuentas</h1></div>
-  <div class="card hero"><div class="lbl">Total disponible</div><div class="big num ${total < 0 ? 'neg' : ''}" style="margin-bottom:0">${money(total)}</div></div>
-  <div class="sec"><span>Mis cuentas</span></div>
+  <div class="card hero"><div class="lbl">Tienes</div><div class="big num ${have < 0 ? 'neg' : ''}" style="margin-bottom:${cards.length ? 12 : 0}px">${money(have)}</div>
+    ${cards.length ? `<div class="stats" style="grid-template-columns:1fr 1fr"><div class="stat"><span>Debes en tarjetas</span><b class="num" style="color:${owe > 0 ? 'var(--red)' : 'inherit'}">${money(owe)}</b></div><div class="stat"><span>Te queda neto</span><b class="num">${money(have - owe)}</b></div></div>` : ''}</div>
+  <div class="sec"><span>Bancos y efectivo</span></div>
   <div class="list">
-    ${S.accounts.map(a => { const b = balance(a.id); return `<button class="row" data-act="account" data-id="${a.id}"><span class="emo">${accEmo(a.type)}</span>
-      <span class="grow"><div class="t">${esc(a.name)}</div><div class="s">${a.needsBalance ? '<span class="tag pay">Pon tu saldo</span>' : ''}${(ACC_TYPES.find(x => x[0] === a.type) || ACC_TYPES[4])[1]}</div></span>
-      <span class="a num" style="${b < 0 ? 'color:var(--red)' : ''}">${money(b)}</span></button>`; }).join('')}
+    ${cash.map(accRow).join('')}
     <button class="row" data-act="newAccount"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar cuenta</div></span></button>
+  </div>
+  <div class="sec"><span>Tarjetas de crédito</span>${cards.length ? `<span class="num">Debes ${money(owe)}</span>` : ''}</div>
+  <div class="list">
+    ${cards.map(cardRow).join('')}
+    <button class="row" data-act="newCard"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar tarjeta de crédito</div><div class="s">Lo que compras con ella sube la deuda; al pagarla, baja</div></span></button>
   </div>
   ${S.accounts.length > 1 ? `<button class="btn block" data-act="transfer">⇄ Pasar dinero entre cuentas</button>` : ''}
   <p class="hint">El saldo cambia cuando marcas un pago o ingreso como hecho, o cuando registras un gasto. Si no cuadra con el banco, entra a la cuenta y usa “Ajustar saldo”.</p>
@@ -949,7 +1029,8 @@ function vAuth() {
   if (INVITE && INVITE.loading) return `<div class="welcome" style="padding-top:80px"><div class="logo-wrap"><img class="logo" src="icons/icon.svg" alt=""></div><h1>Mis Cuentas</h1><p>Abriendo tu invitación…</p></div>`;
   const inv = INVITE && INVITE.data ? INVITE : null;
   const signup = AUTH.mode === 'signup' || (!!inv && AUTH.mode !== 'login');
-  const note = INVITE && INVITE.claimed ? 'Esta invitación ya se usó. Entra con el usuario y el PIN que elegiste.'
+  const note = INVITE && INVITE.patch ? 'Te mandaron cambios para tus cuentas. Entra con tu usuario y tu PIN para verlos y aplicarlos.'
+    : INVITE && INVITE.claimed ? 'Este link ya se usó. Entra con tu usuario y tu PIN.'
     : INVITE && INVITE.missing ? 'No encontré esa invitación. Revisa que el link esté completo.' : '';
   const intro = inv ? (signup ? 'Tus cuentas ya están listas. Elige un usuario y un PIN de 4 números: con ellos entras desde cualquier celular.' : 'Entra con tu usuario y tu PIN, y te cargo las cuentas de la invitación.')
     : AUTH.migrate ? 'Crea tu usuario y lo que tienes en este celular se guarda en la nube.'
@@ -1007,6 +1088,8 @@ async function doAuth(f) {
       }
     }
     const welcome = signup ? `¡Listo, ${esc(user)}! Tu usuario quedó creado` : `¡Hola de nuevo!`;
+    const pending = INVITE && INVITE.patch ? INVITE : null;
+    if (pending) setTimeout(() => patchSheet(pending), 700);
     Object.assign(AUTH, { mode: 'login', force: false, migrate: false, busy: false, err: '', user: '' });
     INVITE = null;
     if (location.search) history.replaceState(null, '', location.pathname);
@@ -1017,11 +1100,107 @@ async function loadInvite(code) {
   INVITE = { code, loading: true }; render();
   try {
     const d = await fsGet('invitaciones/' + code, false);
-    INVITE = !d ? { code, missing: true } : d.claimedBy ? { code, claimed: true } : { code, name: d.name || '', data: d.data };
+    const P = d && !d.claimedBy ? asPatch(d.data) : null;
+    INVITE = !d ? { code, missing: true } : d.claimedBy ? { code, claimed: true } : P ? { code, name: d.name || '', patch: P } : { code, name: d.name || '', data: d.data };
   } catch (e) { INVITE = { code, error: true }; AUTH.err = 'Sin conexión: abre el link cuando tengas internet.'; }
   AUTH.mode = INVITE.data ? 'signup' : 'login';
   render();
 }
+/* ---------- links de cambios: Claude prepara cambios y la persona los aplica desde su usuario ---------- */
+const nameKey = x => String(x ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+function asPatch(str) { try { const o = JSON.parse(str); return o && Array.isArray(o.ops) ? o : null; } catch (e) { return null; } }
+const byName = (list, n) => list.find(x => nameKey(x.name) === nameKey(n));
+const accIdByName = n => { const a = n && byName(S.accounts, n); return a ? a.id : null; };
+function opText(o) {
+  const s0 = o.set || {}, it = o.op === 'item' ? byName(S.items, o.name) : null;
+  const what = s0.kind === 'in' || (it && it.kind === 'in') ? 'ingreso' : 'pago';
+  const recOf = r => recText({ rec: r });
+  if (o.op === 'item' && !it) return `➕ Agregar ${what} <b>${esc(o.name)}</b>: ${money(s0.amount || 0)}${s0.rec ? ', ' + recOf(s0.rec).toLowerCase() : ''}`;
+  if (o.op === 'item') {
+    const ch = [];
+    if (s0.name && s0.name !== it.name) ch.push(`nombre → ${esc(s0.name)}`);
+    if (s0.amount != null && s0.amount !== it.amount) ch.push(`monto ${money(it.amount)} → <b>${money(s0.amount)}</b>`);
+    if (s0.rec) ch.push(`fecha: ${recOf(it.rec).toLowerCase()} → <b>${recOf(s0.rec).toLowerCase()}</b>`);
+    if (s0.category && (s0.category !== it.category || (s0.sub || '') !== (it.sub || ''))) ch.push(`categoría → ${esc(catLabel(s0.category, s0.sub))}`);
+    if (s0.flexible != null && s0.flexible !== it.flexible) ch.push(s0.flexible ? 'se divide entre quincenas' : 'ya no se divide');
+    if (s0.accountName) ch.push(`cuenta → ${esc(s0.accountName)}`);
+    if (s0.notes != null) ch.push('nota');
+    return `✏️ Cambiar <b>${esc(it.name)}</b>: ${ch.join(', ') || 'sin cambios'}`;
+  }
+  if (o.op === 'removeItem') return byName(S.items, o.name) ? `🗑️ Quitar <b>${esc(o.name)}</b>` : `🗑️ Quitar ${esc(o.name)} (no lo tienes: no pasa nada)`;
+  if (o.op === 'account') return byName(S.accounts, o.name) ? `✏️ Cambiar la cuenta <b>${esc(o.name)}</b>` : `➕ Agregar ${s0.type === 'tarjeta' ? 'la tarjeta' : 'la cuenta'} <b>${esc(o.name)}</b>`;
+  if (o.op === 'goal') return byName(S.goals, o.name) ? `✏️ Cambiar la meta <b>${esc(o.name)}</b>` : `➕ Nueva meta <b>${esc(o.name)}</b>: ${money(s0.target || 0)} para el ${s0.date ? fd(toDay(s0.date)) : '—'}`;
+  if (o.op === 'settings') return '⚙️ Cambiar ajustes';
+  if (o.op === 'profile') return `👤 Cambiar tu perfil${s0.name ? ': ' + esc(s0.name) : ''}${s0.emoji ? ' ' + esc(s0.emoji) : ''}`;
+  return '';
+}
+function applyOps(P) {
+  const defAcc = () => (S.accounts.find(a => a.type !== 'tarjeta') || S.accounts[0] || {}).id || null;
+  for (const o of P.ops) {
+    const s0 = { ...(o.set || {}) };
+    if ('accountName' in s0) { s0.accountId = accIdByName(s0.accountName); delete s0.accountName; }
+    if (o.op === 'item') {
+      const it = byName(S.items, o.name);
+      if (it) Object.assign(it, s0);
+      else S.items.push({ id: uid(), createdAt: new Date().toISOString(), kind: 'out', name: o.name, amount: 0, category: 'Otros', sub: '', accountId: defAcc(), flexible: false, primary: false, notes: '',
+        rec: { type: 'monthly', date: fromDay(today()), day: parts(today()).d, days: null, end: null, count: null }, ...s0 });
+    } else if (o.op === 'removeItem') {
+      const it = byName(S.items, o.name); if (!it) continue;
+      S.items = S.items.filter(x => x !== it);
+      for (const k of Object.keys(S.ov)) if (k.startsWith(it.id + '|')) delete S.ov[k];
+      for (const k of Object.keys(S.done)) if (k.startsWith(it.id + '|')) delete S.done[k];
+    } else if (o.op === 'account') {
+      const a = byName(S.accounts, o.name);
+      if (a) Object.assign(a, s0); else S.accounts.push({ id: uid(), name: o.name, type: 'banco', initial: 0, needsBalance: !('initial' in s0), ...s0 });
+    } else if (o.op === 'goal') {
+      const g = byName(S.goals, o.name);
+      if (g) Object.assign(g, s0); else S.goals.push({ id: uid(), createdAt: new Date().toISOString(), name: o.name, emoji: '🐷', target: 0, date: fromDay(today() + 180), saved0: 0, fromId: defAcc(), toId: null, log: [], ...s0 });
+    } else if (o.op === 'settings') Object.assign(S.settings, s0);
+    else if (o.op === 'profile') Object.assign(S.profile, s0);
+  }
+  S.items.forEach(fixCat);
+  if (!S.items.some(i => i.primary)) { const inc = S.items.find(i => i.kind === 'in' && !['once', 'yearly', 'bimonthly'].includes(i.rec.type)); if (inc) inc.primary = true; }
+  if (!S.settings.planStart) alignPlanStart();
+  S.settings.onboarded = true;
+}
+function patchSheet(inv) {
+  const P = inv.patch, other = P.para && SESSION && normUser(P.para) !== SESSION.user;
+  openSheet('Cambios para tus cuentas', `
+    <div class="summary"><div class="m" style="margin-top:0">${P.nota ? esc(P.nota) + '<br>' : ''}Solo cambia esto. Tus gastos, movimientos y lo que ya marcaste quedan igual.</div></div>
+    ${other ? `<div class="note warn"><span>⚠️</span><span>Estos cambios eran para <b>${esc(P.para)}</b> y tú entraste como <b>${esc(SESSION.user)}</b>.</span></div>` : ''}
+    <div class="list ops">${P.ops.map(o => `<div class="row"><span class="grow">${opText(o)}</span></div>`).join('')}</div>
+    <button type="button" class="btn primary block" data-sa="apply" style="margin-top:16px">Aplicar ${P.ops.length === 1 ? 'el cambio' : `los ${P.ops.length} cambios`}</button>
+    <button type="button" class="btn block" data-close>Ahora no</button>`,
+  {
+    onMount(f, close) {
+      f.addEventListener('click', async e => {
+        if (!e.target.closest('[data-sa="apply"]')) return;
+        applyOps(P); save(); close(); render(); toast('Cambios aplicados ✅');
+        if (SESSION) await fsSet('invitaciones/' + inv.code, { name: inv.name || '', claimedBy: SESSION.uid }).catch(() => {});
+      });
+    },
+  });
+}
+/* Link abierto con la sesión ya iniciada (o usando la app sin usuario). */
+async function openLinkLoggedIn(code) {
+  try {
+    const d = await fsGet('invitaciones/' + code, false);
+    if (!d) return toast('No encontré ese link. Revisa que esté completo.');
+    if (d.claimedBy) return toast('Ese link ya se usó.');
+    const P = asPatch(d.data);
+    if (P) return setTimeout(() => patchSheet({ code, name: d.name, patch: P }), 400);
+    if (!SESSION) { INVITE = { code, name: d.name || '', data: d.data }; AUTH.force = true; AUTH.mode = 'signup'; render(); return; }
+    setTimeout(async () => {
+      if (!confirm(`Este link trae cuentas ya configuradas${d.name ? ' para ' + d.name : ''}. ¿Cargarlas en tu usuario? Reemplaza lo que tienes ahora.`)) return;
+      const keepEmo = S.profile.emoji;
+      S = normalize(JSON.parse(d.data)); S.settings.onboarded = true;
+      if (!S.profile.emoji && keepEmo) S.profile.emoji = keepEmo;
+      save(); VIEW = 'start'; render(); toast('Cuentas cargadas');
+      await fsSet('invitaciones/' + code, { name: d.name || '', claimedBy: SESSION.uid }).catch(() => {});
+    }, 500);
+  } catch (e) { toast('Sin conexión: abre el link cuando tengas internet.'); }
+}
+
 function pinSheet() {
   let closeIt = null;
   openSheet('Cambiar PIN', `
@@ -1762,30 +1941,44 @@ function gastoSheet(tx, date, preset = {}) {
   });
 }
 
-function accountSheet(a) {
+function accountSheet(a, preset = {}) {
   const isNew = !a;
-  a = a || { name: '', type: 'banco', initial: 0 };
+  a = a || { name: '', type: preset.type || 'banco', initial: 0 };
+  const isCard = a.type === 'tarjeta', c = !isNew && isCard ? cardInfo(a) : null;
   const list = isNew ? [] : S.tx.filter(t => t.accountId === a.id).sort((x, y) => y.date.localeCompare(x.date));
-  openSheet(isNew ? 'Nueva cuenta' : a.name, `
-    ${!isNew ? `<div class="summary"><div class="m">Saldo</div><div class="n num">${money(balance(a.id))}</div></div>` : ''}
+  openSheet(isNew ? (isCard ? 'Nueva tarjeta' : 'Nueva cuenta') : a.name, `
+    ${!isNew ? (c ? `<div class="summary"><div class="m">Debes</div><div class="n num" style="color:${c.owe > 0 ? 'var(--red)' : 'inherit'}">${money(c.owe)}</div>
+        ${c.lim ? `<div class="m">Disponible ${money(c.avail)} de ${money(c.lim)}</div><div class="progress"><i style="width:${c.pct}%;background:var(--red)"></i></div>` : ''}</div>`
+      : `<div class="summary"><div class="m">Saldo</div><div class="n num">${money(balance(a.id))}</div></div>`) : ''}
     <div class="group">
-      <label class="field"><span>Nombre</span><input name="name" value="${esc(a.name)}" placeholder="Banco, efectivo, Visa…"></label>
+      <label class="field"><span>Nombre</span><input name="name" value="${esc(a.name)}" placeholder="${isCard ? 'Visa TD, Mastercard…' : 'Banco, efectivo…'}"></label>
       <label class="field"><span>Tipo</span><select name="type">${ACC_TYPES.map(t => `<option value="${t[0]}" ${t[0] === a.type ? 'selected' : ''}>${t[2]} ${t[1]}</option>`).join('')}</select></label>
-      ${isNew ? `<label class="field"><span>Saldo de hoy</span><input name="initial" inputmode="decimal" placeholder="0.00"></label>` : ''}
+      ${isNew ? `<label class="field"><span data-initlbl>${isCard ? 'Debes hoy' : 'Saldo de hoy'}</span><input name="initial" inputmode="decimal" placeholder="0.00"></label>` : ''}
+      <label class="field" data-cardf><span>Cupo</span><input name="limit" inputmode="decimal" value="${a.limit || ''}" placeholder="Opcional"></label>
+      <label class="field" data-cardf><span>Día de pago</span><input name="payDay" type="number" min="1" max="31" inputmode="numeric" value="${a.payDay || ''}" placeholder="Opcional"></label>
     </div>
-    ${isNew ? '<p class="hint">Para tarjetas de crédito escribe la deuda en negativo, por ejemplo −350.</p>' : `
-    <div class="btn-row"><button type="button" class="btn soft" data-sa="adjust">Ajustar saldo</button>${S.accounts.length > 1 ? '<button type="button" class="btn" data-sa="transfer">Pasar dinero</button>' : ''}</div>
+    ${isNew ? `<p class="hint" data-cardf>Lo que pagues con la tarjeta (al registrar un gasto o un pago) sube la deuda. Cuando la pagues desde el banco, usa “Pagar tarjeta”.</p>` : `
+    <div class="btn-row">${c ? `<button type="button" class="btn soft" data-sa="payCard">Pagar tarjeta</button><button type="button" class="btn" data-sa="adjust">Corregir deuda</button>`
+      : `<button type="button" class="btn soft" data-sa="adjust">Ajustar saldo</button>${S.accounts.length > 1 ? '<button type="button" class="btn" data-sa="transfer">Pasar dinero</button>' : ''}`}</div>
     <div class="sec"><span>Movimientos</span></div><div class="list">${txRows(list.slice(0, 60), false)}</div>
     <button type="button" class="btn danger block" data-sa="delete" style="margin-top:18px">Eliminar cuenta</button>`}`,
   {
     onMount(f, close) {
+      const syncType = () => {
+        const card = f.elements.type.value === 'tarjeta';
+        f.querySelectorAll('[data-cardf]').forEach(el => { el.hidden = !card; });
+        const l = f.querySelector('[data-initlbl]'); if (l) l.textContent = card ? 'Debes hoy' : 'Saldo de hoy';
+      };
+      f.elements.type.addEventListener('change', syncType); syncType();
       f.addEventListener('click', e => {
         const b = e.target.closest('[data-sa],[data-act="tx"]'); if (!b) return;
         if (b.dataset.act === 'tx') { close(); setTimeout(() => txSheet(S.tx.find(x => x.id === b.dataset.id)), 180); return; }
+        if (b.dataset.sa === 'payCard') { close(); setTimeout(() => transferSheet(null, a.id), 180); return; }
         if (b.dataset.sa === 'adjust') {
-          const v = prompt(`Saldo real de “${a.name}” hoy:`, balance(a.id));
+          const v = prompt(isCard ? `¿Cuánto debes hoy en “${a.name}”?` : `Saldo real de “${a.name}” hoy:`, isCard ? cardInfo(a).owe : balance(a.id));
           if (v == null) return;
-          const diff = round2(num(v) - balance(a.id));
+          const target = isCard ? -Math.abs(num(v)) : num(v);
+          const diff = round2(target - balance(a.id));
           delete a.needsBalance;
           if (Math.abs(diff) >= 0.005) S.tx.push({ id: uid(), date: fromDay(today()), amount: diff, accountId: a.id, kind: 'ajuste', note: 'Ajuste de saldo' });
           save(); close(); render(); toast('Saldo guardado');
@@ -1805,22 +1998,28 @@ function accountSheet(a) {
     onSubmit(f) {
       const name = fv(f, 'name').trim();
       if (!name) { toast('Ponle un nombre'); return false; }
+      const type = fv(f, 'type'), card = type === 'tarjeta';
+      const extra = card ? { limit: num(fv(f, 'limit')) || null, payDay: Math.min(31, Math.max(0, parseInt(fv(f, 'payDay'), 10) || 0)) || null } : { limit: null, payDay: null };
       if (isNew) {
-        S.accounts.push({ id: uid(), name, type: fv(f, 'type'), initial: num(fv(f, 'initial')) });
-      } else Object.assign(S.accounts.find(x => x.id === a.id), { name, type: fv(f, 'type') });
-      save(); render(); toast('Cuenta guardada');
+        const ini = num(fv(f, 'initial'));
+        S.accounts.push({ id: uid(), name, type, initial: card ? -Math.abs(ini) : ini, ...extra });
+      } else Object.assign(S.accounts.find(x => x.id === a.id), { name, type, ...extra });
+      save(); render(); toast(card ? 'Tarjeta guardada' : 'Cuenta guardada');
     },
   });
 }
 
-function transferSheet(fromId) {
-  if (S.accounts.length < 2) { toast('Necesitas dos cuentas'); return; }
-  const from = fromId || S.accounts[0].id, to = (S.accounts.find(a => a.id !== from) || {}).id;
-  openSheet('Pasar dinero', `
+function transferSheet(fromId, toId) {
+  if (S.accounts.length < 2) { toast('Necesitas otra cuenta para pagar la tarjeta'); return; }
+  const to = toId || null;
+  const from = fromId || (S.accounts.find(a => a.id !== to && a.type !== 'tarjeta') || S.accounts.find(a => a.id !== to)).id;
+  const dest = to || (S.accounts.find(a => a.id !== from) || {}).id;
+  const card = S.accounts.find(a => a.id === dest && a.type === 'tarjeta'), owe = card ? cardInfo(card).owe : 0;
+  openSheet(card && toId ? 'Pagar tarjeta' : 'Pasar dinero', `
     <div class="group">
       <label class="field"><span>Desde</span><select name="from">${accOptions(from, false)}</select></label>
-      <label class="field"><span>Hacia</span><select name="to">${accOptions(to, false)}</select></label>
-      <label class="field"><span>Monto</span><input name="amount" inputmode="decimal" placeholder="0.00"></label>
+      <label class="field"><span>Hacia</span><select name="to">${accOptions(dest, false)}</select></label>
+      <label class="field"><span>Monto</span><input name="amount" inputmode="decimal" value="${card && toId && owe > 0 ? owe : ''}" placeholder="0.00"></label>
       <label class="field"><span>Fecha</span><input type="date" name="date" value="${fromDay(today())}"></label>
     </div>
     <p class="hint">No cuenta como gasto: solo mueve plata de una cuenta a otra (por ejemplo, pagar la tarjeta desde el banco).</p>`,
@@ -1908,6 +2107,7 @@ document.addEventListener('click', e => {
     case 'goQ': navPush(); HMODE = 'one'; SEL = null; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'replayEmo': ANIM_T0 = Date.now(); render(); break;
     case 'goNext': navPush(); HMODE = 'next'; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
+    case 'goMonth': navPush(); HMODE = 'month'; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'quickGasto': gastoSheet(null, fromDay(today())); break;
     case 'authMode': AUTH.mode = d.m; AUTH.err = ''; render(); break;
     case 'authCancel': AUTH.migrate = false; AUTH.mode = 'login'; AUTH.err = ''; render(); break;
@@ -1937,6 +2137,7 @@ document.addEventListener('click', e => {
     case 'editItem': itemSheet(S.items.find(x => x.id === d.id)); break;
     case 'account': accountSheet(S.accounts.find(x => x.id === d.id)); break;
     case 'newAccount': accountSheet(null); break;
+    case 'newCard': accountSheet(null, { type: 'tarjeta' }); break;
     case 'transfer': transferSheet(); break;
     case 'tx': txSheet(S.tx.find(x => x.id === d.id)); break;
     case 'export': exportData(); break;
@@ -1994,8 +2195,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.ser
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 {
   const inv = new URLSearchParams(location.search).get('invitacion');
-  if (HAS_CLOUD && inv && !SESSION) { AUTH.force = true; loadInvite(inv); }
-  else if (inv && SESSION) { history.replaceState(null, '', location.pathname); setTimeout(() => toast('Ya tienes una sesión abierta. Para usar esa invitación, cierra sesión primero.'), 600); }
+  if (HAS_CLOUD && inv && !SESSION && !localOnly()) { AUTH.force = true; loadInvite(inv); }
+  else if (HAS_CLOUD && inv) { history.replaceState(null, '', location.pathname); openLinkLoggedIn(inv); }
 }
 {
   let back = null;

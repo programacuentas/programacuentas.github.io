@@ -369,3 +369,6 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 @media (max-width:365px){.appbar .brand span{display:none}}
 .icon-btn.spin svg{animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+.card-bar{max-width:160px;margin-top:5px}
+.card-bar i{background:var(--red)}
+.list.ops .row{font-size:15px;line-height:1.4}
