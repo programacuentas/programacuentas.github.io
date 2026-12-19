@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -989,6 +989,10 @@ function maybeBrief() {
   briefSheet(cur);
 }
 
+/* Pagos: dos fichas grandes (Ingresos y Pagos); dentro de Pagos, una ficha pequeña por categoría. */
+const OPEN_CATS = new Set();
+const CAT_COLOR = { Casa: '#0e9a6e', Comida: '#e0912b', Transporte: '#2f6fde', 'Créditos': '#cf3434', Suscripciones: '#8b5cf6', Seguros: '#0891b2', Salud: '#db2777',
+  'Educación': '#65a30d', Familia: '#f59e0b', Personal: '#a16207', Salidas: '#ec4899', 'Envíos de dinero': '#14b8a6', Otros: '#6b7280' };
 function vPlan() {
   const t = today();
   const next = it => occurrences(it, t, t + 800)[0];
@@ -1001,37 +1005,56 @@ function vPlan() {
   const row = it => {
     const n = next(it);
     return `<button class="row" data-act="editItem" data-id="${it.id}"><span class="emo">${emo(it.category, it.sub)}</span>
-      <span class="grow"><div class="t">${esc(it.name)}${it.primary ? ' <span class="tag ok">Quincena</span>' : ''}${it.kind === 'out' && it.flexible ? ' <span class="tag save">Divisible</span>' : ''}</div>
-      <div class="s">${recText(it)}${n != null && it.rec.type !== 'once' ? ' · próximo ' + fds(n) : ''}${n == null && it.rec.type !== 'once' ? ' · terminado' : ''}</div></span>
+      <span class="grow"><div class="t">${esc(it.name)}${it.primary ? ' <span class="tag ok">Quincena</span>' : ''}${it.kind === 'out' && it.flexible && S.settings.balance ? ' <span class="tag save">Divisible</span>' : ''}</div>
+      <div class="s">${it.sub ? esc(it.sub) + ' · ' : ''}${recText(it)}${n != null && it.rec.type !== 'once' ? ' · próximo ' + fds(n) : ''}${n == null && it.rec.type !== 'once' ? ' · terminado' : ''}</div></span>
       <span class="a num ${it.kind === 'in' ? 'in' : ''}">${money(it.amount, it.kind === 'in')}</span></button>`;
   };
   const sortByNext = (a, b) => (next(a) ?? 1e9) - (next(b) ?? 1e9);
   const groups = CAT_OUT.map(([c, e]) => ({ c, e, list: rec.filter(i => (SUBS[i.category] ? i.category : 'Otros') === c) }))
-    .filter(g => g.list.length);
-  const recHtml = groups.map(g => `<div class="sec"><span>${g.e} ${esc(g.c)}</span><span class="num">${money(monthly(g.list))}/mes</span></div>
-    <div class="list">${g.list.sort(sortByNext).map(row).join('')}</div>`).join('');
+    .filter(g => g.list.length).map(g => ({ ...g, mo: monthly(g.list) })).sort((p, q) => q.mo - p.mo);
+  const sub = (key, e, name, count, right, body, color) => `<details class="subcard" data-cat="${esc(key)}" ${OPEN_CATS.has(key) ? 'open' : ''}>
+    <summary><span class="sc-dot" style="background:${color || 'var(--faint)'}"></span><span class="emo">${e}</span>
+      <span class="grow"><b>${esc(name)}</b><small>${count}</small></span><span class="sc-r num">${right}</span><span class="sc-chev">${chev('r')}</span></summary>
+    <div class="sc-body">${body}</div></details>`;
+  const bar = mo > 0 ? `<div class="catbar">${groups.map(g => `<i style="width:${g.mo / mo * 100}%;background:${CAT_COLOR[g.c] || '#888'}" title="${esc(g.c)}"></i>`).join('')}</div>
+    <div class="catlegend">${groups.slice(0, 6).map(g => `<span><i style="background:${CAT_COLOR[g.c] || '#888'}"></i>${esc(g.c)} ${Math.round(g.mo / mo * 100)}%</span>`).join('')}</div>` : '';
+  const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   return `
   ${appbar()}
   <div class="top"><h1>Pagos</h1></div>
   <div class="card hero">
     <div class="lbl">Promedio al mes</div>
     <div class="stats" style="grid-template-columns:1fr 1fr 1fr;margin-top:8px">
-      <div class="stat"><span>Entra</span><b class="num">${money(mi)}</b></div>
+      <div class="stat"><span>Entra</span><b class="num" style="color:var(--accent)">${money(mi)}</b></div>
       <div class="stat"><span>Fijo sale</span><b class="num">${money(mo)}</b></div>
       <div class="stat"><span>Queda</span><b class="num" style="color:${mi - mo < 0 ? 'var(--red)' : 'var(--accent)'}">${money(mi - mo)}</b></div>
     </div>
   </div>
   ${balanceBtn()}
-  <div class="sec"><span>Ingresos</span></div>
-  <div class="list">${ins.length ? ins.sort(sortByNext).map(row).join('') : `<div class="empty">Sin ingresos</div>`}
-    <button class="row" data-act="newItem" data-kind="in"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar ingreso</div></span></button></div>
-  <div class="sec big-sec"><span>Pagos que se repiten</span></div>
-  ${recHtml || `<div class="list"><div class="empty">Renta, luz, teléfono, carro, créditos, suscripciones…</div></div>`}
-  <button class="btn soft block" data-act="newItem" data-kind="out">＋ Agregar pago que se repite</button>
-  <div class="sec"><span>Pagos de una sola vez</span></div>
-  <div class="list">${onceNext.length ? onceNext.map(row).join('') : `<div class="empty">Ninguno pendiente</div>`}
-    <button class="row" data-act="newItem" data-kind="out" data-once="1"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar pago único</div></span></button></div>
-  ${oncePast.length ? `<div class="sec"><span>Únicos ya pasados</span></div><div class="list">${oncePast.slice(-20).reverse().map(row).join('')}</div>` : ''}`;
+
+  <section class="bigcard in">
+    <div class="bc-head"><span class="bc-ico">💵</span><span class="bc-title"><b>Ingresos</b><small>${n(ins.length, 'ingreso', 'ingresos')}</small></span>
+      <span class="bc-total"><b class="num">${money(mi)}</b><small>al mes</small></span></div>
+    <div class="bc-body"><div class="list flat">${ins.length ? ins.sort(sortByNext).map(row).join('') : `<div class="empty">Sin ingresos</div>`}
+      <button class="row" data-act="newItem" data-kind="in"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar ingreso</div></span></button></div></div>
+  </section>
+
+  <section class="bigcard out">
+    <div class="bc-head"><span class="bc-ico">🧾</span><span class="bc-title"><b>Pagos</b><small>${n(rec.length + onceNext.length, 'pago', 'pagos')} · ${n(groups.length, 'categoría', 'categorías')}</small></span>
+      <span class="bc-total"><b class="num">${money(mo)}</b><small>al mes</small></span></div>
+    <div class="bc-body">
+      ${bar}
+      ${groups.map(g => sub(g.c, g.e, g.c, n(g.list.length, 'pago', 'pagos'), `${money(g.mo)}<small>al mes</small>`,
+        `<div class="list flat">${g.list.sort(sortByNext).map(row).join('')}
+          <button class="row" data-act="newPreset" data-cat="${esc(g.c)}" data-sub=""><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar en ${esc(g.c)}</div></span></button></div>`, CAT_COLOR[g.c])).join('')
+        || `<div class="empty">Renta, luz, teléfono, carro, créditos, suscripciones…</div>`}
+      ${sub('__once', '📌', 'De una sola vez', onceNext.length ? n(onceNext.length, 'pendiente', 'pendientes') : 'Ninguno pendiente', onceNext.length ? money(onceNext.reduce((s2, i) => s2 + i.amount, 0)) : '',
+        `<div class="list flat">${onceNext.map(row).join('')}
+          <button class="row" data-act="newItem" data-kind="out" data-once="1"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar pago único</div></span></button></div>`)}
+      ${oncePast.length ? sub('__past', '🗂️', 'Únicos ya pasados', n(oncePast.length, 'pago', 'pagos'), '', `<div class="list flat">${oncePast.slice(-20).reverse().map(row).join('')}</div>`) : ''}
+      <button class="btn soft block" data-act="newItem" data-kind="out" style="margin-top:10px">＋ Agregar pago que se repite</button>
+    </div>
+  </section>`;
 }
 
 function cardInfo(a) {
@@ -2275,6 +2298,10 @@ document.addEventListener('click', e => {
       break;
   }
 });
+document.addEventListener('toggle', e => {
+  const d = e.target; if (!d.matches || !d.matches('details.subcard')) return;
+  if (d.open) OPEN_CATS.add(d.dataset.cat); else OPEN_CATS.delete(d.dataset.cat);
+}, true);
 document.addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.row[role="button"]')) { e.preventDefault(); e.target.click(); }
 });
