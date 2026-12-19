@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.8.1';
+const VERSION = '1.8.2';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -417,18 +417,36 @@ function computePlan() {
   // Balanceo: cada pago divisible se reparte entre la quincena donde vence y las anteriores.
   flex.sort((a, b) => a.due - b.due || b.amount - a.amount);
   const N = Math.max(1, S.settings.split | 0);
+  const tNow = today(), curI = P.findIndex(p => tNow >= p.start && tNow <= p.end);
   for (const f of flex) {
-    const ids = [];
-    for (let j = Math.max(0, f.pi - N + 1); j <= f.pi; j++) ids.push(j);
-    let alloc = S.settings.mode === 'equal'
-      ? ids.map(() => f.amount / ids.length)
-      : waterfill(ids.map(j => P[j].income - P[j].out - P[j].save), f.amount);
-    alloc = roundAlloc(alloc, f.amount);
-    const used = ids.map((j, k) => ({ j, a: alloc[k] })).filter(x => x.a > 0.004);
-    used.forEach((x, k) => {
+    let lo = Math.max(0, f.pi - N + 1), amount = f.amount;
+    /* Si el pago todavía no vence: las partes de quincenas que ya terminaron solo cuentan si se marcaron.
+       Lo que no se apartó se acumula en la quincena actual (y las que siguen hasta que vence). */
+    const fixed = [];
+    if (curI >= 0 && f.pi >= curI && lo < curI) {
+      for (let j = lo; j < curI; j++) {
+        const txId = S.done[f.key + '@' + fromDay(P[j].start)], tx = txId && S.tx.find(x => x.id === txId);
+        if (tx && Math.abs(tx.amount) > 0) { fixed.push({ j, a: Math.abs(tx.amount) }); amount = round2(amount - Math.abs(tx.amount)); }
+      }
+      lo = curI;
+    }
+    let ids = [];
+    for (let j = lo; j <= f.pi; j++) ids.push(j);
+    const withInc = ids.filter(j => P[j].income > 0); // no repartir en quincenas sin ingreso si hay otras con ingreso
+    if (withInc.length && withInc.length < ids.length) ids = withInc;
+    let used = [];
+    if (amount > 0.004) {
+      let alloc = S.settings.mode === 'equal'
+        ? ids.map(() => amount / ids.length)
+        : waterfill(ids.map(j => P[j].income - P[j].out - P[j].save), amount);
+      alloc = roundAlloc(alloc, amount);
+      used = ids.map((j, k) => ({ j, a: alloc[k] })).filter(x => x.a > 0.004);
+    }
+    const all = [...fixed, ...used].sort((a, b) => a.j - b.j);
+    all.forEach((x, k) => {
       const p = P[x.j];
       p.out += x.a;
-      p.lines.push({ it: f.it, due: f.due, key: f.key, pk: f.key + '@' + fromDay(p.start), kind: 'out', amount: f.amount, part: x.a, split: used.length > 1, partNo: k + 1, parts: used.length, isDue: x.j === f.pi });
+      p.lines.push({ it: f.it, due: f.due, key: f.key, pk: f.key + '@' + fromDay(p.start), kind: 'out', amount: f.amount, part: x.a, split: all.length > 1, partNo: k + 1, parts: all.length, isDue: x.j === f.pi });
     });
   }
   for (const tx of S.tx) {
