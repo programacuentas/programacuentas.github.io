@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.9.7';
+const VERSION = '1.9.8';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -659,12 +659,9 @@ function decorateMoney(root = document) {
     if (inp.placeholder && !/^[$€]/.test(inp.placeholder) && /^[\d.,]/.test(inp.placeholder)) inp.placeholder = curSym() + inp.placeholder;
   });
 }
-document.addEventListener('focusin', e => { const i = e.target; if (i.matches && i.matches(MONEY_SEL) && !i.value) i.value = curSym(); });
-document.addEventListener('focusout', e => { const i = e.target; if (i.matches && i.matches(MONEY_SEL) && i.value.trim() === curSym()) i.value = ''; });
-document.addEventListener('input', e => {
-  const i = e.target; if (!i.matches || !i.matches(MONEY_SEL) || !i.value) return;
-  const v = withSym(i.value); if (v !== i.value) i.value = v;
-}, true);
+/* Mientras se escribe el campo queda sin signo (así el cursor no queda antes del $); al salir se muestra con el signo. */
+document.addEventListener('focusin', e => { const i = e.target; if (i.matches && i.matches(MONEY_SEL) && i.value) i.value = i.value.replace(/^[$€]\s*/, ''); });
+document.addEventListener('focusout', e => { const i = e.target; if (i.matches && i.matches(MONEY_SEL)) i.value = withSym(i.value.replace(/^[$€]\s*$/, '')); });
 new MutationObserver(muts => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) decorateMoney(n); })
   .observe(document.body, { childList: true, subtree: true });
 
