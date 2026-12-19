@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.8';
+const VERSION = '1.7.9';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -713,7 +713,8 @@ function vHome() {
   ${homeSeg()}
   <div class="pnav">
     <button class="icon-btn" data-act="sel" data-i="${SEL - 1}" ${SEL <= 0 ? 'disabled' : ''} aria-label="Quincena anterior">${chev('l')}</button>
-    <div class="range"><b>${fd(p.start)} – ${fd(p.end)}</b><small>${ins.length ? 'Día de pago ' + fd(p.start) : 'Sin ingresos en esta quincena'}</small></div>
+    <div class="range">${ins.length ? `<b>Día de pago: ${cap(longDate(ins[0].due))}</b><small>Cubre del ${fds(p.start)} al ${fds(p.end)}</small>`
+      : `<b>Del ${fds(p.start)} al ${fds(p.end)}</b><small>Sin ingresos en esta quincena</small>`}</div>
     <button class="icon-btn" data-act="sel" data-i="${SEL + 1}" ${SEL >= P.length - 1 ? 'disabled' : ''} aria-label="Quincena siguiente">${chev('r')}</button>
   </div>
   <div class="card hero">
