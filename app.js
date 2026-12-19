@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.4';
+const VERSION = '1.7.5';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -629,7 +629,7 @@ function vStart() {
       <div class="ss-top"><span>Tu quincena · ${fds(p.start)} – ${fds(p.end)}</span>${chev('r')}</div>
       <div class="ss-free"><small>Te queda libre</small><b class="num ${p.free < 0 ? 'neg' : 'pos'}">${money(p.free)}</b></div>
       <div class="ss-row"><span>💵 Recibes <b class="num">${money(p.income)}</b></span><span>🧾 Pagas <b class="num">${money(p.out)}</b></span>${p.save > 0 ? `<span>🐷 Guardas <b class="num">${money(p.save)}</b></span>` : ''}</div>
-      <div class="ss-next">${pending.length ? `Te ${pending.length === 1 ? 'falta 1 pago' : `faltan ${pending.length} pagos`}${nextL ? ` · el próximo: <b>${esc(nextL.it.name)}</b> ${money(nextL.part)}, ${fds(nextL.due)}` : ''}` : outs.length ? '✅ Ya hiciste todos los pagos de esta quincena' : '🎉 No tienes pagos en esta quincena'}</div>
+      <div class="ss-next">${pending.length ? `Te ${pending.length === 1 ? 'falta 1 pago' : `faltan ${pending.length} pagos`}${nextL ? ` · el próximo: <b>${esc(lineName(nextL))}</b> ${money(nextL.part)}, ${fds(nextL.due)}` : ''}` : outs.length ? '✅ Ya hiciste todos los pagos de esta quincena' : '🎉 No tienes pagos en esta quincena'}</div>
     </button>`;
   }
   return `
@@ -737,6 +737,8 @@ function vHome() {
   </div>`;
 }
 
+/* Nombre de una línea: si el pago se divide, “Arriendo · parte 1 de 2”. */
+const lineName = l => l.it.name + (l.split ? ` · parte ${l.partNo} de ${l.parts}` : '');
 function lineRow(l) {
   LINES[l.pk] = l;
   if (l.kind === 'save') {
@@ -753,15 +755,15 @@ function lineRow(l) {
   if (l.skip) sub = 'Omitido esta vez';
   else if (l.kind === 'in') sub = (done ? 'Recibido · ' : '') + fd(l.due) + (l.it.accountId ? ' · ' + esc(accName(l.it.accountId)) : '');
   else {
-    if (l.split && !l.isDue) tags = `<span class="tag save">Apartar ${l.partNo}/${l.parts}</span>`;
-    else if (l.split) tags = `<span class="tag pay">Pagar · parte ${l.partNo}/${l.parts}</span>`;
+    if (l.split && !l.isDue) tags = `<span class="tag save">Apartar</span>`;
+    else if (l.split) tags = `<span class="tag pay">Pagar</span>`;
     if (!done && l.due < t && (!l.split || l.isDue)) tags += `<span class="tag late">Vencido${l.carried ? ' · de antes' : ''}</span>`;
     sub = `${tags}Vence ${fd(l.due)}`;
   }
   const right = l.split ? `${money(amt)}<small>de ${money(l.amount)}</small>` : money(amt, l.kind === 'in');
   return `<div class="row ${done ? 'done' : ''} ${l.skip ? 'skip' : ''}" data-act="line" data-pk="${esc(l.pk)}" role="button" tabindex="0">
     ${l.skip ? `<span class="emo">⏭️</span>` : `<button class="check" data-act="toggle" data-pk="${esc(l.pk)}" aria-label="${done ? 'Desmarcar' : 'Marcar como hecho'}">${checkSvg}</button>`}
-    <span class="grow"><div class="t">${emo(l.it.category, l.it.sub)} ${esc(l.it.name)}</div><div class="s">${sub}</div></span>
+    <span class="grow"><div class="t">${emo(l.it.category, l.it.sub)} ${esc(lineName(l))}</div><div class="s">${sub}</div></span>
     <span class="a num ${l.kind === 'in' ? 'in' : ''}">${right}</span></div>`;
 }
 
@@ -918,8 +920,8 @@ function periodBrief(p) {
   const outs = p.lines.filter(l => l.kind === 'out' && !l.skip && l.part > 0);
   const row = (e, name, sub, amt, done, cls = '') => `<div class="mrow ${done ? 'done' : ''}"><span class="me">${e}</span><span class="grow"><b>${esc(name)}</b><small>${sub}</small></span><span class="num ${cls}">${amt}</span></div>`;
   const inHtml = ins.map(l => row(emo(l.it.category), l.it.name, fd(l.due), money(l.part, true), !!S.done[l.pk], 'in')).join('');
-  const outHtml = outs.map(l => row(emo(l.it.category, l.it.sub), l.it.name,
-    (l.split && !l.isDue ? `<span class="tag save">Apartar ${l.partNo}/${l.parts}</span>` : l.split ? `<span class="tag pay">Pagar</span>` : '') + 'Vence ' + fds(l.due),
+  const outHtml = outs.map(l => row(emo(l.it.category, l.it.sub), lineName(l),
+    (l.split && !l.isDue ? `<span class="tag save">Apartar</span>` : l.split ? `<span class="tag pay">Pagar</span>` : '') + 'Vence ' + fds(l.due),
     money(l.part), !!S.done[l.pk])).join('');
   const saveHtml = p.saves.map(l => row(l.goal.emoji || '🐷', l.goal.name, 'Meta de ahorro', money(l.part), l.goal.log.some(x => x.pk === l.pk))).join('');
   return { ins, outs, inHtml, outHtml, saveHtml };
@@ -2006,7 +2008,7 @@ function itemSheet(it, kind = 'out', opts = {}) {
 function lineSheet(l) {
   const it = l.it, ov = S.ov[l.key] || {}, done = !!S.done[l.pk];
   const action = l.kind === 'in' ? 'recibido' : l.split && !l.isDue ? 'apartado' : 'pagado';
-  openSheet(it.name, `
+  openSheet(lineName(l), `
     <div class="summary">
       <div class="n num">${emo(it.category, it.sub)} ${money(l.skip ? 0 : l.part)}</div>
       <div class="m">${l.kind === 'in' ? 'Fecha' : 'Vence'} ${fd(l.due)}${l.split ? ` · Total ${money(l.amount)} · parte ${l.partNo} de ${l.parts}` : ''}</div>
