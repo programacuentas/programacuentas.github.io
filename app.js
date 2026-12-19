@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.9.3';
+const VERSION = '1.9.4';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -641,6 +641,25 @@ function appbar() {
       <button class="avatar" data-act="profile" aria-label="Mi perfil">${avatarInner()}${SESSION ? `<i class="sdot ${SYNC.state}"></i>` : ''}</button>
     </div></div>`;
 }
+
+/* Campos de dinero con el signo puesto ($ o €). El número se lee igual: num() ignora el signo. */
+const curSym = () => (S.settings.currency === 'EUR' ? '€' : '$');
+const MONEY_SEL = 'input[inputmode="decimal"]:not([data-nomoney])';
+function withSym(v) { const sy = curSym(), t = String(v ?? '').trim(); return !t || t.startsWith(sy) ? t : sy + t.replace(/^[$€]\s*/, ''); }
+function decorateMoney(root = document) {
+  root.querySelectorAll(MONEY_SEL).forEach(inp => {
+    if (inp.value) inp.value = withSym(inp.value);
+    if (inp.placeholder && !/^[$€]/.test(inp.placeholder) && /^[\d.,]/.test(inp.placeholder)) inp.placeholder = curSym() + inp.placeholder;
+  });
+}
+document.addEventListener('focusin', e => { const i = e.target; if (i.matches && i.matches(MONEY_SEL) && !i.value) i.value = curSym(); });
+document.addEventListener('focusout', e => { const i = e.target; if (i.matches && i.matches(MONEY_SEL) && i.value.trim() === curSym()) i.value = ''; });
+document.addEventListener('input', e => {
+  const i = e.target; if (!i.matches || !i.matches(MONEY_SEL) || !i.value) return;
+  const v = withSym(i.value); if (v !== i.value) i.value = v;
+}, true);
+new MutationObserver(muts => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) decorateMoney(n); })
+  .observe(document.body, { childList: true, subtree: true });
 
 function render() {
   PLAN = computePlan();
@@ -1853,7 +1872,7 @@ function vCredits() {
   <div class="sec"><span>Calculadora de deuda</span></div>
   <div class="group">
     <label class="field"><span>Debo</span><input data-calc="debt" inputmode="decimal" value="${esc(CALC.debt)}" placeholder="0.00"></label>
-    <label class="field"><span>Interés anual %</span><input data-calc="apr" inputmode="decimal" value="${esc(CALC.apr)}" placeholder="Ej. 24"></label>
+    <label class="field"><span>Interés anual %</span><input data-calc="apr" data-nomoney inputmode="decimal" value="${esc(CALC.apr)}" placeholder="Ej. 24"></label>
     <label class="field"><span>Pago al mes</span><input data-calc="pay" inputmode="decimal" value="${esc(CALC.pay)}" placeholder="0.00"></label>
   </div>
   <div class="calc-out" id="calcOut">${calcText()}</div>`;
@@ -2191,7 +2210,7 @@ function lineSheet(l) {
           const el = e.target.closest('[data-alloc]'); if (!el) return;
           const others = ins.filter(x => x !== el), target = others[others.length - 1];
           const rest = round2(A.total - num(el.value) - others.filter(x => x !== target).reduce((s2, x) => s2 + num(x.value), 0));
-          target.value = rest >= 0 ? rest : 0;
+          target.value = withSym(rest >= 0 ? rest : 0);
           check();
         });
         f._allocOk = check;
@@ -2237,7 +2256,7 @@ function gastoSheet(tx, date, preset = {}) {
       <label class="field"><span>Fecha</span><input type="date" name="date" value="${tx.date}"></label>
       <label class="field"><span>Categoría</span><select name="category">${catOptions('out', tx.category)}</select></label>
       <label class="field" data-subf><span>Subcategoría</span><select name="sub">${subOptions(tx.category, tx.sub)}</select></label>
-      <label class="field" data-gal><span>Galones</span><input name="gal" inputmode="decimal" value="${tx.gal || ''}" placeholder="Opcional"></label>
+      <label class="field" data-gal><span>Galones</span><input name="gal" data-nomoney inputmode="decimal" value="${tx.gal || ''}" placeholder="Opcional"></label>
       <label class="field"><span>Pagado con</span><select name="accountId">${accOptions(tx.accountId)}</select></label>
     </div>
     <p class="hint">Se resta de lo libre de la quincena en esa fecha y del saldo de la cuenta.</p>
