@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.1';
+const VERSION = '1.7.2';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -397,10 +397,12 @@ function computePlan() {
     if (ci >= 0) {
       const cp = P[ci];
       for (const it of S.items) {
-        if (it.kind !== 'out' || !it.createdAt || toDay(String(it.createdAt).slice(0, 10)) < P0) continue;
-        for (const d of occurrences(it, P0 - 62, P0 - 1)) {
+        if (it.kind !== 'out') continue;
+        /* Agregado después de empezar con fecha pasada: hasta 2 meses atrás. Si ya existía: el último mes antes de empezar. */
+        const added = it.createdAt && toDay(String(it.createdAt).slice(0, 10)) >= P0;
+        for (const d of occurrences(it, P0 - (added ? 62 : 31), P0 - 1)) {
           const key = it.id + '|' + fromDay(d), ov = S.ov[key] || {}, pk = key + '@vencido';
-          if (ov.skip) continue;
+          if (ov.skip || ov.prepaid) continue;
           const txId = S.done[pk], tx = txId && S.tx.find(x => x.id === txId);
           if (txId && (!tx || toDay(tx.date) < cp.start)) continue;
           const amount = ov.amount != null ? ov.amount : it.amount;
@@ -753,7 +755,7 @@ function lineRow(l) {
   else {
     if (l.split && !l.isDue) tags = `<span class="tag save">Apartar ${l.partNo}/${l.parts}</span>`;
     else if (l.split) tags = `<span class="tag pay">Pagar · parte ${l.partNo}/${l.parts}</span>`;
-    if (!done && l.due < t && (!l.split || l.isDue)) tags += `<span class="tag late">Vencido</span>`;
+    if (!done && l.due < t && (!l.split || l.isDue)) tags += `<span class="tag late">Vencido${l.carried ? ' · de antes' : ''}</span>`;
     sub = `${tags}Vence ${fd(l.due)}`;
   }
   const right = l.split ? `${money(amt)}<small>de ${money(l.amount)}</small>` : money(amt, l.kind === 'in');
@@ -771,7 +773,8 @@ function monthData(y, m) {
   const byKey = {};
   PLAN.forEach((p, i) => { for (const l of p.lines) (byKey[l.key] = byKey[l.key] || []).push({ l, i }); });
   const info = (it, d) => {
-    const ls = byKey[it.id + '|' + fromDay(d)] || [];
+    const k = it.id + '|' + fromDay(d), ls = byKey[k] || [];
+    if ((S.ov[k] || {}).prepaid) return { st: 'pre', paid: 0, ls: [] };
     if (!ls.length) return { st: 'old', paid: 0, ls };
     if (ls.some(x => x.l.skip)) return { st: 'skip', paid: 0, ls };
     const paid = round2(ls.filter(x => S.done[x.l.pk]).reduce((s2, x) => s2 + x.l.part, 0)), n = ls.filter(x => S.done[x.l.pk]).length;
@@ -785,7 +788,7 @@ function monthData(y, m) {
   const tin = sum(ins, x => x.amount), tout = sum(outs, x => x.amount), tg = sum(gastos, x => -x.amount);
   const gotIn = sum(ins, x => x.st === 'done' ? x.amount : x.paid), paidOut = sum(outs, x => x.st === 'done' ? x.amount : x.paid);
   /* Lo de antes de empezar a usar la app (o lo omitido) no se puede marcar: no cuenta como pendiente. */
-  const off = x => x.st === 'old' || x.st === 'skip';
+  const off = x => x.st === 'old' || x.st === 'skip' || x.st === 'pre';
   const dueOut = round2(sum(outs.filter(x => !off(x)), x => x.amount) - paidOut), dueIn = round2(sum(ins.filter(x => !off(x)), x => x.amount) - gotIn);
   const nOut = outs.filter(x => !off(x)).length, nDone = outs.filter(x => x.st === 'done').length, nLate = outs.filter(x => x.st === 'late').length;
   return { a, b, ins, outs, gastos, tin, tout, tg, gotIn, paidOut, dueOut, dueIn, nOut, nDone, nLate };
@@ -794,6 +797,7 @@ function monthListsHtml(md, { gastosByCat = false } = {}) {
   const tag = (x, kind) => ({
     done: `<span class="tag ok">${kind === 'in' ? 'Recibido' : 'Pagado'}</span>`,
     part: `<span class="tag save">Pagado ${money(x.paid)}</span>`,
+    pre: '<span class="tag ok">Ya estaba pagado</span>',
     late: `<span class="tag late">${kind === 'in' ? 'Sin marcar' : 'Vencido'}</span>`,
     pend: '<span class="tag pay">Pendiente</span>', skip: '<span class="tag">Omitido</span>', old: '<span class="tag">Antes de usar la app</span>' }[x.st]);
   const row = (x, kind) => {
@@ -805,7 +809,7 @@ function monthListsHtml(md, { gastosByCat = false } = {}) {
     const act = l ? `data-act="line" data-pk="${esc(l.pk)}"` : open ? `data-act="openP" data-i="${open.i}"` : `data-act="editItem" data-id="${x.it.id}"`;
     return `<div class="row ${x.st === 'done' ? 'done' : ''}" ${act} role="button" tabindex="0">${lead}
       <span class="grow"><div class="t">${l ? (kind === 'in' ? emo(x.it.category) : emo(x.it.category, x.it.sub)) + ' ' : ''}${esc(x.it.name)}</div><div class="s">${tag(x, kind)}${fd(x.d)}${x.ls.length > 1 ? ` · en ${x.ls.length} partes` : ''}</div></span>
-      <span class="a num ${kind === 'in' ? 'in' : ''}">${money(x.amount, kind === 'in')}</span></div>`;
+      <span class="a num ${kind === 'in' ? 'in' : ''}">${x.st === 'part' ? `${money(round2(x.amount - x.paid))}<small>falta de ${money(x.amount)}</small>` : money(x.amount, kind === 'in')}</span></div>`;
   };
   const byCat = {};
   md.gastos.forEach(g => { const c = SUBS[g.category] ? g.category : 'Otros'; byCat[c] = round2((byCat[c] || 0) - g.amount); });
@@ -2017,6 +2021,8 @@ function lineSheet(l) {
       ${it.kind === 'out' && it.flexible ? `<label class="toggle"><input type="checkbox" name="noSplit" ${ov.noSplit ? 'checked' : ''}><span><b>No dividir esta vez</b><small>Se paga completo en la quincena donde vence.</small></span></label>` : ''}
     </div>
     <p class="hint">Útil para la luz o el gas, que cambian cada mes.</p>
+    ${l.carried && !done ? `<button type="button" class="btn block" data-sa="prepaid">Ya estaba pagado (no descontar del saldo)</button>
+    <p class="hint">Vencía el ${fd(l.due)}, antes de que empezaras a usar la app. Si ya lo habías pagado, toca este botón y desaparece de la quincena.</p>` : ''}
     <button type="button" class="btn block" data-sa="edit">Editar “${esc(it.name)}” para todas las fechas</button>`,
   {
     submitLabel: 'Guardar',
@@ -2025,6 +2031,7 @@ function lineSheet(l) {
         const b = e.target.closest('[data-sa]'); if (!b) return;
         if (b.dataset.sa === 'toggle') { close(); toggleLine(l.pk); }
         if (b.dataset.sa === 'edit') { close(); setTimeout(() => itemSheet(it), 180); }
+        if (b.dataset.sa === 'prepaid') { S.ov[l.key] = { ...(S.ov[l.key] || {}), prepaid: true }; save(); close(); render(); toast('Listo: no se descuenta'); }
       });
     },
     onSubmit(f) {
