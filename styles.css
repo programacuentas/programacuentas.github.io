@@ -432,3 +432,10 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .start-sum .progress{margin-top:12px}
 .field > span .fhint{display:block;font-size:11px;color:var(--faint)}
 .pnav .range b{line-height:1.25}
+.alloc{margin-top:10px}
+.alloc summary{list-style:none;text-align:center;cursor:pointer}
+.alloc summary::-webkit-details-marker{display:none}
+.alloc[open] summary{margin-bottom:4px}
+.alloc .field > span{width:150px}
+.alloc-msg{font-size:14px;margin:10px 6px 0}
+.alloc-msg .neg{color:var(--red);font-weight:600}

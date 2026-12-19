@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.8.2';
+const VERSION = '1.8.3';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -432,10 +432,17 @@ function computePlan() {
     }
     let ids = [];
     for (let j = lo; j <= f.pi; j++) ids.push(j);
+    const man = (S.ov[f.key] || {}).alloc; // reparto que la persona puso a mano
     const withInc = ids.filter(j => P[j].income > 0); // no repartir en quincenas sin ingreso si hay otras con ingreso
-    if (withInc.length && withInc.length < ids.length) ids = withInc;
+    if (!man && withInc.length && withInc.length < ids.length) ids = withInc;
     let used = [];
-    if (amount > 0.004) {
+    if (amount > 0.004 && man) {
+      const vals = ids.map(j => Math.max(0, +man[fromDay(P[j].start)] || 0));
+      let diff = round2(amount - vals.reduce((s2, v) => s2 + v, 0));
+      if (diff > 0) vals[0] = round2(vals[0] + diff); // lo que falte (por ejemplo, lo no apartado) va a la quincena actual
+      for (let k = vals.length - 1; diff < 0 && k >= 0; k--) { const take = Math.min(vals[k], -diff); vals[k] = round2(vals[k] - take); diff = round2(diff + take); }
+      used = ids.map((j, k) => ({ j, a: vals[k] })).filter(x => x.a > 0.004);
+    } else if (amount > 0.004) {
       let alloc = S.settings.mode === 'equal'
         ? ids.map(() => amount / ids.length)
         : waterfill(ids.map(j => P[j].income - P[j].out - P[j].save), amount);
@@ -2067,6 +2074,29 @@ function itemSheet(it, kind = 'out', opts = {}) {
   });
 }
 
+/* ⚖️ Balancear carga: repartir a mano un pago dividido entre sus quincenas (el total no cambia). */
+function allocInfo(l) {
+  if (l.kind !== 'out' || !l.it.flexible || !S.settings.balance || l.carried) return null;
+  const N = Math.max(1, S.settings.split | 0), t = today();
+  const pi = PLAN.findIndex(p => l.due >= p.start && l.due <= p.end); if (pi < 0) return null;
+  const curI = PLAN.findIndex(p => t >= p.start && t <= p.end);
+  const lo = Math.max(0, pi - N + 1, curI >= 0 && pi >= curI ? curI : 0);
+  if (pi - lo < 1) return null;
+  const partIn = j => { const x = PLAN[j].lines.find(y => y.key === l.key && y.kind === 'out'); return x ? x.part : 0; };
+  let fixed = 0;
+  for (let j = Math.max(0, pi - N + 1); j < lo; j++) fixed += partIn(j);
+  const rows = []; for (let j = lo; j <= pi; j++) rows.push({ j, k: fromDay(PLAN[j].start), p: PLAN[j], v: partIn(j) });
+  return { rows, total: round2(l.amount - fixed), fixed: round2(fixed), pi, manual: !!(S.ov[l.key] || {}).alloc };
+}
+function allocBlock(l) {
+  const A = allocInfo(l); if (!A) return '';
+  return `<details class="alloc" ${A.manual ? 'open' : ''}><summary class="btn soft block">⚖️ Balancear carga de este pago</summary>
+    <p class="hint">Si en una quincena te entra más (un bono, horas extra), pon más ahí: la otra parte se ajusta sola. El total sigue siendo ${money(A.total)}${A.fixed ? ` (ya apartaste ${money(A.fixed)} antes)` : ''}.</p>
+    <div class="group">${A.rows.map(r => `<label class="field"><span>${r.j === A.pi ? 'Pagar' : 'Apartar'} · ${fds(r.p.start)}<small class="fhint">recibes ${money(r.p.income)}</small></span><input data-alloc="${r.k}" inputmode="decimal" value="${r.v}"></label>`).join('')}</div>
+    <div class="alloc-msg" id="allocMsg">Total: <b>${money(A.total)}</b> ✓</div>
+    <div class="btn-row"><button type="button" class="btn primary" data-sa="allocSave">Guardar reparto</button>${A.manual ? '<button type="button" class="btn" data-sa="allocAuto">Volver al automático</button>' : ''}</div>
+  </details>`;
+}
 function lineSheet(l) {
   const it = l.it, ov = S.ov[l.key] || {}, done = !!S.done[l.pk];
   const action = l.kind === 'in' ? 'recibido' : l.split && !l.isDue ? 'apartado' : 'pagado';
@@ -2084,6 +2114,7 @@ function lineSheet(l) {
     <button type="button" class="choice edit-choice" data-sa="edit"><span class="emo">✏️</span><span><b>Editar este ${l.kind === 'in' ? 'ingreso' : 'pago'}</b><small>Monto, frecuencia, fecha, categoría o cuenta. El cambio vale para todas las fechas.</small></span>${chev('r')}</button>
     ${l.carried && !done ? `<button type="button" class="btn block" data-sa="prepaid">Ya estaba pagado (no descontar del saldo)</button>
     <p class="hint">Vencía el ${fd(l.due)}, antes de que empezaras a usar la app. Si ya lo habías pagado, toca este botón y desaparece de la quincena.</p>` : ''}
+    ${allocBlock(l)}
     <div class="sec"><span>Cambiar solo esta vez (${fds(l.due)})</span></div>
     <div class="group">
       <label class="field"><span>Monto</span><input name="amount" inputmode="decimal" value="${ov.amount != null ? ov.amount : ''}" placeholder="${it.amount}"></label>
@@ -2094,8 +2125,31 @@ function lineSheet(l) {
   {
     submitLabel: 'Guardar',
     onMount(f, close) {
+      const A = allocInfo(l);
+      if (A) {
+        const ins = [...f.querySelectorAll('[data-alloc]')], msg = $('#allocMsg', f);
+        const check = () => {
+          const sum = round2(ins.reduce((s2, x) => s2 + num(x.value), 0)), d = round2(A.total - sum);
+          msg.innerHTML = Math.abs(d) < 0.01 ? `Total: <b>${money(A.total)}</b> ✓` : d > 0 ? `<span class="neg">Faltan ${money(d)} para completar ${money(A.total)}</span>` : `<span class="neg">Te pasaste por ${money(-d)}</span>`;
+          return Math.abs(d) < 0.01;
+        };
+        f.addEventListener('input', e => {
+          const el = e.target.closest('[data-alloc]'); if (!el) return;
+          const others = ins.filter(x => x !== el), target = others[others.length - 1];
+          const rest = round2(A.total - num(el.value) - others.filter(x => x !== target).reduce((s2, x) => s2 + num(x.value), 0));
+          target.value = rest >= 0 ? rest : 0;
+          check();
+        });
+        f._allocOk = check;
+      }
       f.addEventListener('click', e => {
         const b = e.target.closest('[data-sa]'); if (!b) return;
+        if (b.dataset.sa === 'allocSave') {
+          if (!f._allocOk()) { toast('El reparto tiene que sumar el total'); return; }
+          const alloc = {}; f.querySelectorAll('[data-alloc]').forEach(x => { alloc[x.dataset.alloc] = num(x.value); });
+          S.ov[l.key] = { ...(S.ov[l.key] || {}), alloc }; save(); close(); render(); toast('Reparto guardado ⚖️'); return;
+        }
+        if (b.dataset.sa === 'allocAuto') { const o2 = { ...(S.ov[l.key] || {}) }; delete o2.alloc; if (Object.keys(o2).length) S.ov[l.key] = o2; else delete S.ov[l.key]; save(); close(); render(); toast('Reparto automático'); return; }
         if (b.dataset.sa === 'toggle') { close(); toggleLine(l.pk); }
         if (b.dataset.sa === 'edit') { close(); setTimeout(() => itemSheet(it), 180); }
         if (b.dataset.sa === 'prepaid') { S.ov[l.key] = { ...(S.ov[l.key] || {}), prepaid: true }; save(); close(); render(); toast('Listo: no se descuenta'); }
@@ -2107,6 +2161,9 @@ function lineSheet(l) {
       if (a) o.amount = num(a);
       if (f.elements.skip.checked) o.skip = true;
       if (f.elements.noSplit && f.elements.noSplit.checked) o.noSplit = true;
+      const prev = S.ov[l.key] || {};
+      if (prev.alloc) o.alloc = prev.alloc;
+      if (prev.prepaid) o.prepaid = true;
       if (Object.keys(o).length) S.ov[l.key] = o; else delete S.ov[l.key];
       save(); render();
     },
