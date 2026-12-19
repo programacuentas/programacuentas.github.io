@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.8.3';
+const VERSION = '1.9.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -293,7 +293,18 @@ function occurrences(item, from, to) {
       break;
     }
   }
+  /* Pausa: no hay pagos desde que se pausó hasta que se reactiva (si tiene fecha). */
+  if (item.pause && item.pause.from) {
+    const pf = toDay(item.pause.from), pu = item.pause.until ? toDay(item.pause.until) : Infinity;
+    return out.filter(d => d < pf || d >= pu);
+  }
   return out;
+}
+const isPaused = it => !!(it.pause && it.pause.from && today() >= toDay(it.pause.from) && (!it.pause.until || today() < toDay(it.pause.until)));
+const pauseText = it => `Pausado${it.pause.until ? ' hasta el ' + fds(toDay(it.pause.until)) : ''}`;
+function setPause(it, on, until = null) {
+  it.pause = on ? { from: fromDay(today()), until: until || null } : null;
+  save(); render(); toast(on ? `⏸️ ${it.name} pausado` : `▶️ ${it.name} reactivado`);
 }
 function recText(it) {
   const r = it.rec;
@@ -1056,8 +1067,8 @@ function vPlan() {
   const row = it => {
     const n = next(it);
     return `<button class="row" data-act="editItem" data-id="${it.id}"><span class="emo">${emo(it.category, it.sub)}</span>
-      <span class="grow"><div class="t">${esc(it.name)}${it.primary ? ' <span class="tag ok">Quincena</span>' : ''}${it.kind === 'out' && it.flexible && S.settings.balance ? ' <span class="tag save">Divisible</span>' : ''}</div>
-      <div class="s">${it.sub ? esc(it.sub) + ' · ' : ''}${recText(it)}${n != null && it.rec.type !== 'once' ? ' · próximo ' + fds(n) : ''}${n == null && it.rec.type !== 'once' ? ' · terminado' : ''}</div></span>
+      <span class="grow"><div class="t">${esc(it.name)}${it.primary ? ' <span class="tag ok">Quincena</span>' : ''}${isPaused(it) ? ` <span class="tag">⏸️ ${pauseText(it)}</span>` : it.kind === 'out' && it.flexible && S.settings.balance ? ' <span class="tag save">Divisible</span>' : ''}</div>
+      <div class="s">${it.sub ? esc(it.sub) + ' · ' : ''}${recText(it)}${n != null && it.rec.type !== 'once' ? ' · próximo ' + fds(n) : ''}${n == null && it.rec.type !== 'once' && !isPaused(it) ? ' · terminado' : ''}</div></span>
       <span class="a num ${it.kind === 'in' ? 'in' : ''}">${money(it.amount, it.kind === 'in')}</span></button>`;
   };
   const sortByNext = (a, b) => (next(a) ?? 1e9) - (next(b) ?? 1e9);
@@ -1822,17 +1833,24 @@ function vCredits() {
 
 /* Suscripciones */
 function vSubs() {
-  const sb = S.items.filter(i => i.kind === 'out' && i.category === 'Suscripciones'), t = today();
+  const all = S.items.filter(i => i.kind === 'out' && i.category === 'Suscripciones'), t = today();
+  const sb = all.filter(i => !isPaused(i)), paused = all.filter(isPaused);
   const mo = monthlyOf(sb.filter(i => i.rec.type !== 'once'));
+  const save1 = round2(paused.reduce((s2, i) => s2 + i.amount * (PER_MONTH[i.rec.type] || 0), 0));
   return `
   ${appbar('tools')}
   <div class="top"><div><p class="eyebrow">Herramientas</p><h1>Suscripciones</h1></div></div>
   <div class="card hero"><div class="lbl">Al mes</div><div class="big num" style="margin-bottom:12px">${money(mo)}</div>
-    <div class="stats" style="grid-template-columns:1fr 1fr"><div class="stat"><span>Al año</span><b class="num">${money(mo * 12)}</b></div><div class="stat"><span>Cuántas</span><b class="num">${sb.length}</b></div></div></div>
+    <div class="stats" style="grid-template-columns:1fr 1fr"><div class="stat"><span>Al año</span><b class="num">${money(mo * 12)}</b></div><div class="stat"><span>Activas</span><b class="num">${sb.length}${paused.length ? ` <small style="font-weight:500;color:var(--muted)">+ ${paused.length} pausada${paused.length > 1 ? 's' : ''}</small>` : ''}</b></div></div></div>
   <div class="sec"><span>Mis suscripciones</span></div>
-  <div class="list">${sb.map(it => { const nx = occurrences(it, t, t + 800)[0]; return `<button class="row" data-act="editItem" data-id="${it.id}"><span class="emo">${emo(it.category, it.sub)}</span>
-    <span class="grow"><div class="t">${esc(it.name)}</div><div class="s">${recText(it)}${nx != null ? ' · próximo ' + fds(nx) : ''}</div></span><span class="a num">${money(it.amount)}</span></button>`; }).join('') || '<div class="empty">Netflix, Spotify, iCloud, gimnasio…</div>'}
+  <div class="list">${sb.map(it => { const nx = occurrences(it, t, t + 800)[0]; return `<div class="row" data-act="editItem" data-id="${it.id}" role="button" tabindex="0"><span class="emo">${emo(it.category, it.sub)}</span>
+    <span class="grow"><div class="t">${esc(it.name)}</div><div class="s">${money(it.amount)} · ${recText(it)}${nx != null ? ' · próximo ' + fds(nx) : ''}</div></span>
+    <button class="chip mini" data-act="pause" data-id="${it.id}">⏸️ Pausar</button></div>`; }).join('') || '<div class="empty">Netflix, Spotify, iCloud, gimnasio…</div>'}
     <button class="row" data-act="newPreset" data-cat="Suscripciones" data-sub="Streaming"><span class="emo">＋</span><span class="grow"><div class="t" style="color:var(--accent)">Agregar suscripción</div></span></button></div>
+  ${paused.length ? `<div class="sec"><span>Pausadas</span><span class="num">te ahorras ${money(save1)}/mes</span></div>
+  <div class="list">${paused.map(it => `<div class="row skip-soft" data-act="editItem" data-id="${it.id}" role="button" tabindex="0"><span class="emo">⏸️</span>
+    <span class="grow"><div class="t">${esc(it.name)}</div><div class="s">${money(it.amount)} · ${pauseText(it)}</div></span>
+    <button class="chip mini" data-act="unpause" data-id="${it.id}">▶️ Reactivar</button></div>`).join('')}</div>` : ''}
   <p class="hint">Revisa de vez en cuando si todavía usas cada una: es plata que sale sola todos los meses.</p>`;
 }
 
@@ -1983,7 +2001,7 @@ function itemSheet(it, kind = 'out', opts = {}) {
     const type = opts.once ? 'once' : opts.type || (kind === 'in' ? 'biweekly' : 'monthly');
     const t = opts.date ? toDay(opts.date) : today();
     it = { kind, name: opts.name || '', amount: '', category: kind === 'in' ? 'Salario' : opts.category || 'Casa', sub: opts.sub || '', accountId: S.accounts[0] ? S.accounts[0].id : '',
-      rec: { type, date: fromDay(t), day: parts(t).d, days: [1, 15], end: null, count: null }, flexible: kind !== 'in' && type === 'monthly', primary: false, notes: '' };
+      rec: { type, date: fromDay(t), day: parts(t).d, days: [1, 15], end: null, count: null }, flexible: false, primary: false, notes: '' };
   }
   const r = it.rec, endMode = r.count ? 'count' : r.end ? 'date' : 'never';
   const days = r.days || [1, 15];
@@ -2010,6 +2028,10 @@ function itemSheet(it, kind = 'out', opts = {}) {
       <label class="toggle" data-kind="in"><input type="checkbox" name="primary" ${it.primary ? 'checked' : ''}><span><b>Este ingreso marca mis quincenas</b><small>Cada vez que te pagan empieza una quincena nueva.</small></span></label>
       <label class="field"><span>Notas</span><textarea name="notes" rows="2" placeholder="Opcional">${esc(it.notes || '')}</textarea></label>
     </div>
+    <div class="group" data-not="once">
+      <label class="toggle"><input type="checkbox" name="paused" ${it.pause && isPaused(it) ? 'checked' : ''}><span><b>⏸️ Pausar</b><small>Mientras esté pausado no aparece en las quincenas ni en los totales. No se borra.</small></span></label>
+      <label class="field" data-pausef><span>Reactivar el</span><input type="date" name="pauseUntil" value="${(it.pause && it.pause.until) || ''}" placeholder="Opcional"></label>
+    </div>
     ${!isNew ? `<button type="button" class="btn danger block" data-sa="delete">Eliminar</button>` : ''}`,
   {
     onMount(f, close) {
@@ -2018,13 +2040,13 @@ function itemSheet(it, kind = 'out', opts = {}) {
         syncSub();
         const type = f.elements.type.value, k = f.elements.kind.value, em = f.elements.endMode.value;
         f.querySelectorAll('[data-only]').forEach(el => { el.hidden = !el.dataset.only.split(' ').includes(type); });
+        { const pf = f.querySelector('[data-pausef]'); if (pf) pf.hidden = !f.elements.paused.checked; }
         f.querySelectorAll('[data-not]').forEach(el => { el.hidden = el.dataset.not === type; });
         f.querySelectorAll('[data-end]').forEach(el => { el.hidden = type === 'once' || el.dataset.end !== em; });
         f.querySelectorAll('[data-kind]').forEach(el => { el.hidden = el.dataset.kind !== k; });
         $('[data-datelbl]', f).textContent = { once: 'Fecha', weekly: 'Primera fecha', biweekly: 'Primera fecha', monthly: 'Empieza desde', bimonthly: 'Primer pago', semimonthly: 'Empieza desde', yearly: 'Fecha' }[type];
       };
       f.addEventListener('change', e => {
-        if (e.target.name === 'type' && isNew && f.elements.kind.value === 'out') f.elements.flexible.checked = ['monthly', 'bimonthly', 'yearly'].includes(e.target.value);
         if (e.target.name === 'date' && ['monthly', 'bimonthly'].includes(f.elements.type.value)) f.elements.day.value = parts(toDay(e.target.value)).d;
         sync();
       });
@@ -2062,6 +2084,8 @@ function itemSheet(it, kind = 'out', opts = {}) {
       const k = fv(f, 'kind');
       const data = { kind: k, name, amount, category: fv(f, 'category'), sub: k === 'out' ? fv(f, 'sub') : '', accountId: fv(f, 'accountId') || null, rec,
         flexible: k === 'out' && f.elements.flexible.checked, primary: k === 'in' && f.elements.primary.checked, notes: fv(f, 'notes').trim() };
+      const wantPause = type !== 'once' && f.elements.paused.checked, until = fv(f, 'pauseUntil') || null;
+      data.pause = wantPause ? { from: (it.pause && isPaused(it) && it.pause.from) || fromDay(today()), until } : null;
       if (isNew) S.items.push({ id: uid(), createdAt: new Date().toISOString(), ...data });
       else Object.assign(S.items.find(x => x.id === it.id), data);
       const target = isNew ? S.items[S.items.length - 1] : S.items.find(x => x.id === it.id);
@@ -2382,6 +2406,8 @@ document.addEventListener('click', e => {
       break;
     }
     case 'menu': openMenu(); break;
+    case 'pause': { const it = S.items.find(x => x.id === d.id); if (it) setPause(it, true); break; }
+    case 'unpause': { const it = S.items.find(x => x.id === d.id); if (it) setPause(it, false); break; }
     case 'balance': balanceSheet(); break;
     case 'goQ': navPush(); HMODE = 'one'; SEL = null; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'replayEmo': ANIM_T0 = Date.now(); render(); break;

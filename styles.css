@@ -439,3 +439,5 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .alloc .field > span{width:150px}
 .alloc-msg{font-size:14px;margin:10px 6px 0}
 .alloc-msg .neg{color:var(--red);font-weight:600}
+.chip.mini{font-size:12px;padding:5px 10px;white-space:nowrap;flex:none;border:0}
+.row.skip-soft .t,.row.skip-soft .s{color:var(--muted)}
