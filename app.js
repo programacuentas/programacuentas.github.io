@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.9';
+const VERSION = '1.8.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -586,6 +586,10 @@ function render() {
   $('#fab').hidden = ob || !FAB_VIEWS.includes(VIEW);
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === TAB_OF[VIEW]));
   const V = { start: vStart, home: vHome, cal: vCal, plan: vPlan, accounts: vAccounts, tools: vTools, goals: vGoals, cats: vCats, transport: vTransport, credits: vCredits, subs: vSubs, settings: vSettings };
+  /* El emoji se anima cada vez que se llega al Inicio desde otra pantalla (o al abrir la app). */
+  const shown = auth ? 'auth' : ob ? 'ob' : VIEW;
+  if (shown === 'start' && render.last !== 'start') ANIM_T0 = Date.now();
+  render.last = shown;
   main.innerHTML = auth ? vAuth() : ob ? vOnboard() : (V[VIEW] || vHome)();
 }
 
@@ -2390,7 +2394,7 @@ document.addEventListener('submit', e => {
   save(); VIEW = 'plan'; render(); window.scrollTo(0, 0);
   toast('Ahora agrega tus pagos: renta, luz, teléfono…');
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { HIDDEN_AT = Date.now(); return; } if (HIDDEN_AT && Date.now() - HIDDEN_AT > 60000) ANIM_T0 = Date.now(); { render(); maybeBrief(); if (SESSION) pull(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { HIDDEN_AT = Date.now(); return; } if (HIDDEN_AT) render.last = null; /* al volver a la app, se anima otra vez */ { render(); maybeBrief(); if (SESSION) pull(); } });
 window.addEventListener('online', () => { if (SESSION) (SYNC.dirty ? push().catch(syncErr) : pull()); });
 
 /* ---------- arranque ---------- */
@@ -2407,7 +2411,6 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
   if (back) {
     sessionStorage.removeItem('mc-nav');
     VIEW = back.VIEW || 'start'; SEL = back.SEL ?? null; HMODE = back.HMODE || 'one';
-    ANIM_T0 = 0;
     setTimeout(() => { window.scrollTo(0, back.y || 0); toast(SESSION ? 'Actualizado con la nube' : 'Actualizado'); }, 60);
   }
 }
