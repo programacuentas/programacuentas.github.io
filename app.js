@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.9.5';
+const VERSION = '1.9.6';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -311,13 +311,20 @@ function occurrences(item, from, to) {
   }
   /* Pausa: no hay pagos desde que se pausó hasta que se reactiva (si tiene fecha). */
   if (item.pause && item.pause.from) {
-    const pf = toDay(item.pause.from), pu = item.pause.until ? toDay(item.pause.until) : Infinity;
-    return out.filter(d => d < pf || d >= pu);
+    const [pf, pu] = pauseRange(item);
+    /* Lo que ya se marcó como pagado se sigue viendo aunque después se haya pausado. */
+    const marked = d => { const pre = item.id + '|' + fromDay(d) + '@'; for (const k in S.done) if (k.startsWith(pre)) return true; return false; };
+    return out.filter(d => d < pf || d >= pu || marked(d));
   }
   return out;
 }
-const isPaused = it => !!(it.pause && it.pause.from && today() >= toDay(it.pause.from) && (!it.pause.until || today() < toDay(it.pause.until)));
-const pauseText = it => `Pausado${it.pause.until ? ' hasta el ' + fds(toDay(it.pause.until)) : ''}`;
+/* Rango de la pausa. Una fecha de reactivar igual o anterior al inicio (pasa al tocar el campo de fecha en el iPhone) no cuenta. */
+function pauseRange(it) {
+  const pf = toDay(it.pause.from), u = it.pause.until ? toDay(it.pause.until) : null;
+  return [pf, u != null && u > pf ? u : Infinity];
+}
+const isPaused = it => { if (!(it.pause && it.pause.from)) return false; const [pf, pu] = pauseRange(it), t = today(); return t >= pf && t < pu; };
+const pauseText = it => { const pu = pauseRange(it)[1]; return `Pausado${pu !== Infinity ? ' hasta el ' + fds(pu) : ''}`; };
 function setPause(it, on, until = null) {
   it.pause = on ? { from: fromDay(today()), until: until || null } : null;
   save(); render(); toast(on ? `⏸️ ${it.name} pausado` : `▶️ ${it.name} reactivado`);
@@ -2078,7 +2085,7 @@ function itemSheet(it, kind = 'out', opts = {}) {
     </div>
     <div class="group" data-not="once">
       <label class="toggle"><input type="checkbox" name="paused" ${it.pause && isPaused(it) ? 'checked' : ''}><span><b>⏸️ Pausar</b><small>Mientras esté pausado no aparece en las quincenas ni en los totales. No se borra.</small></span></label>
-      <label class="field" data-pausef><span>Reactivar el</span><input type="date" name="pauseUntil" value="${(it.pause && it.pause.until) || ''}" placeholder="Opcional"></label>
+      <label class="field" data-pausef><span>Reactivar el</span><input type="date" name="pauseUntil" value="${it.pause && it.pause.from && pauseRange(it)[1] !== Infinity ? it.pause.until : ''}" placeholder="Opcional"></label>
     </div>
     ${!isNew ? `<button type="button" class="btn danger block" data-sa="delete">Eliminar</button>` : ''}`,
   {
@@ -2132,7 +2139,9 @@ function itemSheet(it, kind = 'out', opts = {}) {
       const k = fv(f, 'kind');
       const data = { kind: k, name, amount, category: fv(f, 'category'), sub: k === 'out' ? fv(f, 'sub') : '', accountId: fv(f, 'accountId') || null, rec,
         flexible: k === 'out' && f.elements.flexible.checked, primary: k === 'in' && f.elements.primary.checked, notes: fv(f, 'notes').trim() };
-      const wantPause = type !== 'once' && f.elements.paused.checked, until = fv(f, 'pauseUntil') || null;
+      const wantPause = type !== 'once' && f.elements.paused.checked;
+      let until = fv(f, 'pauseUntil') || null;
+      if (wantPause && until && toDay(until) <= today()) { toast('La fecha para reactivar tiene que ser después de hoy'); return false; }
       data.pause = wantPause ? { from: (it.pause && isPaused(it) && it.pause.from) || fromDay(today()), until } : null;
       if (isNew) S.items.push({ id: uid(), createdAt: new Date().toISOString(), ...data });
       else Object.assign(S.items.find(x => x.id === it.id), data);
