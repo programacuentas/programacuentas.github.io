@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.5';
+const VERSION = '1.7.6';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -632,6 +632,17 @@ function vStart() {
       <div class="ss-next">${pending.length ? `Te ${pending.length === 1 ? 'falta 1 pago' : `faltan ${pending.length} pagos`}${nextL ? ` · el próximo: <b>${esc(lineName(nextL))}</b> ${money(nextL.part)}, ${fds(nextL.due)}` : ''}` : outs.length ? '✅ Ya hiciste todos los pagos de esta quincena' : '🎉 No tienes pagos en esta quincena'}</div>
     </button>`;
   }
+  /* Ficha del mes en curso */
+  const tp = parts(t), md = monthData(tp.y, tp.m);
+  const msave = round2(PLAN.filter(p => p.start >= md.a && p.start <= md.b).reduce((s2, p) => s2 + p.save, 0));
+  const mfree = round2(md.tin - md.tout - md.tg - msave);
+  const monthCard = `<button class="card start-sum" data-act="goMonthNow">
+      <div class="ss-top"><span>Tu mes · ${cap(MONTHS_L[tp.m - 1])}</span>${chev('r')}</div>
+      <div class="ss-free"><small>Te queda en el mes</small><b class="num ${mfree < 0 ? 'neg' : 'pos'}">${money(mfree)}</b></div>
+      <div class="ss-row"><span>💵 Recibes <b class="num">${money(md.tin)}</b></span><span>🧾 Pagas <b class="num">${money(md.tout)}</b></span><span>🛒 Gastos <b class="num">${money(md.tg)}</b></span></div>
+      ${md.nOut ? `<div class="progress"><i style="width:${Math.min(100, Math.round(md.paidOut / (md.paidOut + md.dueOut || 1) * 100))}%"></i></div>
+      <div class="progress-l"><span>${md.nDone} de ${md.nOut} pagos hechos</span><span>${md.nLate ? `<b style="color:var(--red)">${md.nLate} vencido${md.nLate > 1 ? 's' : ''}</b> · ` : ''}falta ${money(md.dueOut)}</span></div>` : ''}
+    </button>`;
   return `
   ${appbar()}
   <div class="start-hero">
@@ -649,6 +660,7 @@ function vStart() {
   })()}
   ${(() => { const nb = S.accounts.filter(a => a.needsBalance); return nb.length ? `<button class="note warn" data-act="view" data-view="accounts" style="margin:0 0 12px"><span>🏦</span><span>Pon cuánto tienes hoy en <b>${nb.map(a => esc(a.name)).join('</b> y <b>')}</b>: entra a Cuentas, toca la cuenta y luego <b>Ajustar saldo</b>.</span></button>` : ''; })()}
   ${sum}
+  ${monthCard}
   <div class="tools start-tiles">${START_TILES.map(([act, v, e, name, sub]) => `<button class="tool" data-act="${act}" ${v ? `data-view="${v}"` : ''}><span class="ti">${e}</span><b>${name}</b><small>${sub}</small></button>`).join('')}</div>
   <div class="list" style="margin-top:12px">
     <button class="row" data-act="profile"><span class="emo">${S.profile.emoji ? esc(S.profile.emoji) : '👤'}</span><span class="grow"><div class="t">Mis datos</div><div class="s">Nombre, emoji${SESSION ? ' y PIN' : ''}</div></span>${chev('r')}</button>
@@ -2265,6 +2277,7 @@ document.addEventListener('click', e => {
     case 'replayEmo': ANIM_T0 = Date.now(); render(); break;
     case 'goNext': navPush(); HMODE = 'next'; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'goMonth': navPush(); HMODE = 'month'; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
+    case 'goMonthNow': navPush(); MON = null; HMODE = 'month'; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'quickGasto': gastoSheet(null, fromDay(today())); break;
     case 'authMode': AUTH.mode = d.m; AUTH.err = ''; render(); break;
     case 'authCancel': AUTH.migrate = false; AUTH.mode = 'login'; AUTH.err = ''; render(); break;
