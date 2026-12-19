@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.9.4';
+const VERSION = '1.9.5';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -989,7 +989,8 @@ const balanceBtn = () => `<button class="btn soft block bal-btn" data-act="balan
 function vMonth() {
   const { y, m } = monInit(), md = monthData(y, m);
   LINES = {};
-  const qs = PLAN.map((p, i) => ({ p, i })).filter(({ p }) => p.end >= md.a && p.start <= md.b);
+  /* Solo las quincenas cuyo día de pago cae en este mes (así un pago no sale en dos meses). */
+  const qs = PLAN.map((p, i) => ({ p, i })).filter(({ p }) => { const pd = payday(p) ?? p.start; return pd >= md.a && pd <= md.b; });
   const tsave = round2(qs.filter(({ p }) => p.start >= md.a).reduce((s2, { p }) => s2 + p.save, 0));
   const free = round2(md.tin - md.tout - md.tg - tsave);
   return `
