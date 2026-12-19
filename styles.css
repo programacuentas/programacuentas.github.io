@@ -430,3 +430,4 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .edit-choice > span:nth-child(2){flex:1}
 .edit-choice svg{color:var(--faint);flex:none}
 .start-sum .progress{margin-top:12px}
+.field > span .fhint{display:block;font-size:11px;color:var(--faint)}

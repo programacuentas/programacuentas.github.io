@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.6';
+const VERSION = '1.7.7';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -298,8 +298,9 @@ function occurrences(item, from, to) {
 function recText(it) {
   const r = it.rec;
   let t = FREQ_LABEL[r.type] || '';
-  if (r.type === 'monthly') t = `Cada mes, día ${r.day || parts(toDay(r.date)).d}`;
-  if (r.type === 'bimonthly') t = `Cada 2 meses, día ${r.day || parts(toDay(r.date)).d}`;
+  const dd = r.day || parts(toDay(r.date)).d, dtx = dd >= 31 ? 'el último día' : `día ${dd}`;
+  if (r.type === 'monthly') t = `Cada mes, ${dtx}`;
+  if (r.type === 'bimonthly') t = `Cada 2 meses, ${dtx}`;
   if (r.type === 'semimonthly') t = `Días ${(r.days || [1, 15]).join(' y ')} de cada mes`;
   if (r.type === 'once') t = 'Una vez · ' + fd(toDay(r.date));
   if (r.count) t += ` · ${r.count} pagos`;
@@ -1281,9 +1282,19 @@ function opText(o) {
   if (o.op === 'removeItem') return byName(S.items, o.name) ? `🗑️ Quitar <b>${esc(o.name)}</b>` : `🗑️ Quitar ${esc(o.name)} (no lo tienes: no pasa nada)`;
   if (o.op === 'account') return byName(S.accounts, o.name) ? `✏️ Cambiar la cuenta <b>${esc(o.name)}</b>` : `➕ Agregar ${s0.type === 'tarjeta' ? 'la tarjeta' : 'la cuenta'} <b>${esc(o.name)}</b>`;
   if (o.op === 'goal') return byName(S.goals, o.name) ? `✏️ Cambiar la meta <b>${esc(o.name)}</b>` : `➕ Nueva meta <b>${esc(o.name)}</b>: ${money(s0.target || 0)} para el ${s0.date ? fd(toDay(s0.date)) : '—'}`;
+  if (o.op === 'unmark') { const it2 = byName(S.items, o.name), n2 = it2 ? doneFor(it2, o.date) : []; const amt = n2.reduce((s2, x) => s2 + Math.abs(x.tx ? x.tx.amount : 0), 0);
+    return n2.length ? `↩️ Quitar la marca de <b>${esc(o.name)}</b> del ${fd(toDay(o.date))}${amt ? ` (te devuelve ${money(amt)} al saldo)` : ''}` : `↩️ ${esc(o.name)} del ${fd(toDay(o.date))} no estaba marcado (no pasa nada)`; }
+  if (o.op === 'moveMark') { const it2 = byName(S.items, o.name), n2 = it2 ? doneFor(it2, o.from) : [];
+    return n2.length ? `🔁 Lo que ya marcaste de <b>${esc(o.name)}</b> del ${fd(toDay(o.from))} pasa al del ${fd(toDay(o.to))}` : ''; }
+  if (o.op === 'prepaid') return `✅ Marcar <b>${esc(o.name)}</b> del ${fd(toDay(o.date))} como <b>ya estaba pagado</b> (sin descontar)`;
   if (o.op === 'settings') return '⚙️ Cambiar ajustes';
   if (o.op === 'profile') return `👤 Cambiar tu perfil${s0.name ? ': ' + esc(s0.name) : ''}${s0.emoji ? ' ' + esc(s0.emoji) : ''}`;
   return '';
+}
+/* Marcas (y sus movimientos) de un pago en una fecha. */
+function doneFor(it, date) {
+  const pre = it.id + '|' + date + '@';
+  return Object.keys(S.done).filter(k => k.startsWith(pre)).map(pk => ({ pk, tx: S.tx.find(t => t.id === S.done[pk]) }));
 }
 function applyOps(P) {
   const defAcc = () => (S.accounts.find(a => a.type !== 'tarjeta') || S.accounts[0] || {}).id || null;
@@ -1306,6 +1317,20 @@ function applyOps(P) {
     } else if (o.op === 'goal') {
       const g = byName(S.goals, o.name);
       if (g) Object.assign(g, s0); else S.goals.push({ id: uid(), createdAt: new Date().toISOString(), name: o.name, emoji: '🐷', target: 0, date: fromDay(today() + 180), saved0: 0, fromId: defAcc(), toId: null, log: [], ...s0 });
+    } else if (o.op === 'unmark') {
+      const it = byName(S.items, o.name); if (!it) continue;
+      for (const x of doneFor(it, o.date)) { delete S.done[x.pk]; if (x.tx) S.tx = S.tx.filter(t => t.id !== x.tx.id); }
+    } else if (o.op === 'moveMark') {
+      const it = byName(S.items, o.name); if (!it) continue;
+      for (const x of doneFor(it, o.from)) {
+        const npk = it.id + '|' + o.to + x.pk.slice(x.pk.indexOf('@'));
+        S.done[npk] = S.done[x.pk]; delete S.done[x.pk];
+        if (x.tx) x.tx.ref = npk;
+      }
+    } else if (o.op === 'prepaid') {
+      const it = byName(S.items, o.name); if (!it) continue;
+      const key = it.id + '|' + o.date;
+      S.ov[key] = { ...(S.ov[key] || {}), prepaid: true };
     } else if (o.op === 'settings') Object.assign(S.settings, s0);
     else if (o.op === 'profile') Object.assign(S.profile, s0);
   }
@@ -1319,7 +1344,7 @@ function patchSheet(inv) {
   openSheet('Cambios para tus cuentas', `
     <div class="summary"><div class="m" style="margin-top:0">${P.nota ? esc(P.nota) + '<br>' : ''}Solo cambia esto. Tus gastos, movimientos y lo que ya marcaste quedan igual.</div></div>
     ${other ? `<div class="note warn"><span>⚠️</span><span>Estos cambios eran para <b>${esc(P.para)}</b> y tú entraste como <b>${esc(SESSION.user)}</b>.</span></div>` : ''}
-    <div class="list ops">${P.ops.map(o => `<div class="row"><span class="grow">${opText(o)}</span></div>`).join('')}</div>
+    <div class="list ops">${P.ops.map(opText).filter(Boolean).map(t => `<div class="row"><span class="grow">${t}</span></div>`).join('')}</div>
     <button type="button" class="btn primary block" data-sa="apply" style="margin-top:16px">Aplicar ${P.ops.length === 1 ? 'el cambio' : `los ${P.ops.length} cambios`}</button>
     <button type="button" class="btn block" data-close>Ahora no</button>`,
   {
@@ -1937,7 +1962,7 @@ function itemSheet(it, kind = 'out', opts = {}) {
       <label class="field"><span>Nombre</span><input name="name" value="${esc(it.name)}" placeholder="Renta, luz, celular…"></label>
       <label class="field"><span>Monto</span><input name="amount" inputmode="decimal" value="${it.amount === '' ? '' : it.amount}" placeholder="0.00"></label>
       <label class="field"><span>Frecuencia</span><select name="type">${FREQ.map(f => `<option value="${f[0]}" ${f[0] === r.type ? 'selected' : ''}>${f[1]}</option>`).join('')}</select></label>
-      <label class="field" data-only="monthly bimonthly"><span>Día del mes</span><input name="day" type="number" min="1" max="31" inputmode="numeric" value="${r.day || parts(toDay(r.date)).d}"></label>
+      <label class="field" data-only="monthly bimonthly"><span>Día del mes <small class="fhint">31 = último día</small></span><input name="day" type="number" min="1" max="31" inputmode="numeric" value="${r.day || parts(toDay(r.date)).d}"></label>
       <div class="field" data-only="semimonthly"><span>Días del mes</span><div class="pair"><input name="d1" type="number" min="1" max="31" inputmode="numeric" value="${days[0]}"><input name="d2" type="number" min="1" max="31" inputmode="numeric" value="${days[1]}"></div></div>
       <label class="field"><span data-datelbl>Fecha</span><input type="date" name="date" value="${r.date}"></label>
       <label class="field" data-not="once"><span>Termina</span><select name="endMode">
