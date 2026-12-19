@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -117,13 +117,13 @@ const DEFAULT = {
   v: 1,
   settings: { currency: 'USD', balance: true, mode: 'smart', split: 2, planStart: null, lastBackup: null, onboarded: false },
   profile: { name: '' },
-  accounts: [], items: [], tx: [], done: {}, ov: {}, goals: [],
+  accounts: [], items: [], tx: [], done: {}, ov: {}, goals: [], piggy: [],
 };
 const clone = o => JSON.parse(JSON.stringify(o));
 function normalize(s) {
   const d = clone(DEFAULT);
   const n = { ...d, ...s, settings: { ...d.settings, ...(s.settings || {}) }, profile: { ...d.profile, ...(s.profile || {}) },
-    done: s.done || {}, ov: s.ov || {}, tx: s.tx || [], items: s.items || [], accounts: s.accounts || [], goals: s.goals || [] };
+    done: s.done || {}, ov: s.ov || {}, tx: s.tx || [], items: s.items || [], accounts: s.accounts || [], goals: s.goals || [], piggy: s.piggy || [] };
   n.items.forEach(fixCat); n.tx.forEach(fixCat);
   n.goals.forEach(g => { g.log = g.log || []; });
   return n;
@@ -616,14 +616,15 @@ const chev = d => `<svg viewBox="0 0 24 24" width="20" height="20"><path d="${d 
 const menuSvg = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
 const userSvg = '<svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 const TOOLS = [
-  ['goals', '🐷', 'Metas de ahorro', 'Cuánto guardar cada quincena'],
+  ['piggy', '🐷', 'Alcancía', 'Lo que tienes guardado y dónde'],
+  ['goals', '🎯', 'Metas de ahorro', 'Cuánto guardar cada quincena'],
   ['cats', '📊', 'Gastos por categoría', 'En qué se va la plata cada mes'],
   ['transport', '🚗', 'Transporte', 'Gasolina, mantenimientos y más'],
   ['credits', '💳', 'Créditos', 'Lo que debes y calculadora'],
   ['subs', '📺', 'Suscripciones', 'Lo que pagas cada mes sin darte cuenta'],
 ];
-const TAB_OF = { start: 'start', home: 'home', cal: 'cal', plan: 'plan', accounts: 'accounts', tools: 'tools', goals: 'tools', cats: 'tools', transport: 'tools', credits: 'tools', subs: 'tools' };
-const FAB_VIEWS = ['start', 'home', 'cal', 'plan', 'accounts', 'goals', 'transport', 'credits', 'subs'];
+const TAB_OF = { piggy: 'tools', start: 'start', home: 'home', cal: 'cal', plan: 'plan', accounts: 'accounts', tools: 'tools', goals: 'tools', cats: 'tools', transport: 'tools', credits: 'tools', subs: 'tools' };
+const FAB_VIEWS = ['piggy', 'start', 'home', 'cal', 'plan', 'accounts', 'goals', 'transport', 'credits', 'subs'];
 const initials = n => String(n || '').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase();
 const USER_EMO = ['😀', '😎', '🤓', '🥳', '😇', '🤠', '🦁', '🐯', '🐱', '🐶', '🦊', '🐼', '🐨', '🐻', '🦄', '🐝', '🌸', '🌻', '🌵', '🍀', '⭐', '🌙', '☀️', '🔥', '💎', '🚀', '🎯', '🎸', '🎧', '⚽', '🏀', '☕', '🌮', '🍕', '🧁', '👑'];
 const displayName = () => String(S.profile.name || '').trim() || (SESSION ? cap(SESSION.user) : '');
@@ -678,7 +679,7 @@ function render() {
   $('#tabs').hidden = ob;
   $('#fab').hidden = ob || !FAB_VIEWS.includes(VIEW);
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === TAB_OF[VIEW]));
-  const V = { start: vStart, home: vHome, cal: vCal, plan: vPlan, accounts: vAccounts, tools: vTools, goals: vGoals, cats: vCats, transport: vTransport, credits: vCredits, subs: vSubs, settings: vSettings };
+  const V = { piggy: vPiggy, start: vStart, home: vHome, cal: vCal, plan: vPlan, accounts: vAccounts, tools: vTools, goals: vGoals, cats: vCats, transport: vTransport, credits: vCredits, subs: vSubs, settings: vSettings };
   /* El emoji se anima cada vez que se llega al Inicio desde otra pantalla (o al abrir la app). */
   const shown = auth ? 'auth' : ob ? 'ob' : VIEW;
   if (shown === 'start' && render.last !== 'start') ANIM_T0 = Date.now();
@@ -698,9 +699,11 @@ const START_TILES = [
   ['quickGasto', '', '🛒', 'Anotar un gasto', 'Mercado, gasolina…'],
   ['view', 'cats', '📊', 'Mis gastos', 'Por categoría, mes a mes'],
   ['view', 'plan', '🧾', 'Mis pagos', 'Renta, servicios, créditos'],
-  ['view', 'goals', '🐷', 'Mis ahorros', 'Metas por quincena'],
+  ['view', 'piggy', '🐷', 'Alcancía', 'Lo que tienes guardado'],
+  ['view', 'goals', '🎯', 'Metas de ahorro', 'Cuánto guardar por quincena'],
   ['view', 'cal', '📅', 'Calendario', 'Mes a mes'],
   ['view', 'accounts', '🏦', 'Mis cuentas', 'Saldos y tarjetas'],
+  ['view', 'subs', '📺', 'Suscripciones', 'Lo que pagas cada mes'],
   ['view', 'tools', '🧰', 'Herramientas', 'Transporte, créditos…'],
 ];
 /* Animación del emoji al entrar: unos 5 segundos contando plata y después quieto. Solo CSS, sin imágenes. */
@@ -840,7 +843,7 @@ function vHome() {
   <div class="list">${outs.length ? outs.map(lineRow).join('') : `<div class="empty">Nada que pagar en esta quincena 🎉</div>`}</div>
 
   ${p.saves.length ? `<div class="sec"><span>Ahorro</span><span class="num">${money(p.save)}</span></div>
-  <div class="list">${p.saves.map(lineRow).join('')}</div>` : S.goals.length ? '' : `<button class="note" data-act="view" data-view="goals"><span>🐷</span><span>¿Quieres ahorrar para algo? Crea una <b>meta de ahorro</b> y te digo cuánto guardar cada quincena.</span></button>`}
+  <div class="list">${p.saves.map(lineRow).join('')}</div>` : S.goals.length ? '' : `<button class="note" data-act="view" data-view="goals"><span>🎯</span><span>¿Quieres ahorrar para algo? Crea una <b>meta de ahorro</b> y te digo cuánto guardar cada quincena.</span></button>`}
 
   <div class="sec"><span>Gastos adicionales</span><span class="num">${money(p.extra)}</span></div>
   <div class="list">
@@ -1673,7 +1676,9 @@ function vTools() {
   const cur = PLAN[currentIndex()];
   const goalNow = cur ? cur.saves.reduce((s, x) => s + x.part, 0) : 0;
   const cr = activeOut('Créditos'), sb = activeOut('Suscripciones');
+  const pt = piggyTotals();
   const stat = {
+    piggy: S.piggy.length ? `Tienes ${money(pt.saved)}${pt.owed ? ` · por cobrar ${money(pt.owed)}` : ''}` : 'Anota lo que tienes guardado',
     goals: S.goals.length ? `${S.goals.length} ${S.goals.length === 1 ? 'meta' : 'metas'} · ${money(goalNow)} esta quincena` : 'Crea tu primera meta',
     cats: `Este mes: ${money(sumObj(sp))}`,
     transport: `Este mes: ${money((sp.Transporte || { total: 0 }).total)}`,
@@ -1931,6 +1936,96 @@ function vSubs() {
     <span class="grow"><div class="t">${esc(it.name)}</div><div class="s">${money(it.amount)} · ${pauseText(it)}</div></span>
     <button class="chip mini" data-act="unpause" data-id="${it.id}">▶️ Reactivar</button></div>`).join('')}</div>` : ''}
   <p class="hint">Revisa de vez en cuando si todavía usas cada una: es plata que sale sola todos los meses.</p>`;
+}
+
+/* ---------- alcancía: lo que ya tienes guardado y dónde está ---------- */
+const PIGGY_WHERE = [
+  ['alcancia', '🐷', 'Alcancía física'], ['efectivo', '💵', 'Efectivo'], ['banco', '🏦', 'Cuenta de ahorros / savings'],
+  ['cobrar', '🧾', 'Pendiente por cobrar'], ['otro', '📦', 'Otro'],
+];
+const pWhere = k => PIGGY_WHERE.find(w => w[0] === k) || PIGGY_WHERE[4];
+function piggyTotals() {
+  const saved = round2(S.piggy.filter(x => x.where !== 'cobrar').reduce((s2, x) => s2 + (+x.amount || 0), 0));
+  const owed = round2(S.piggy.filter(x => x.where === 'cobrar').reduce((s2, x) => s2 + (+x.amount || 0), 0));
+  return { saved, owed, total: round2(saved + owed) };
+}
+function vPiggy() {
+  const T = piggyTotals();
+  const groups = PIGGY_WHERE.map(([k, e, n]) => ({ k, e, n, list: S.piggy.filter(x => (x.where || 'otro') === k) })).filter(g => g.list.length);
+  const row = x => `<button class="row" data-act="piggy" data-id="${x.id}"><span class="emo">${pWhere(x.where)[1]}</span>
+    <span class="grow"><div class="t">${esc(x.name)}</div><div class="s">${x.where === 'cobrar' ? (x.who ? 'Te debe ' + esc(x.who) : 'Por cobrar') + (x.due ? ' · para el ' + fds(toDay(x.due)) : '') : esc(x.note || pWhere(x.where)[2])}</div></span>
+    <span class="a num ${x.where === 'cobrar' ? '' : 'in'}">${money(+x.amount || 0)}</span></button>`;
+  return `
+  ${appbar()}
+  <div class="top"><div><p class="eyebrow">Herramientas</p><h1>Alcancía</h1></div></div>
+  <div class="card hero">
+    <div class="lbl">Tienes guardado</div>
+    <div class="big num pos" style="margin-bottom:${T.owed || groups.length ? 12 : 0}px">${money(T.saved)}</div>
+    ${T.owed ? `<div class="stats" style="grid-template-columns:1fr 1fr"><div class="stat"><span>🧾 Por cobrar</span><b class="num">${money(T.owed)}</b></div><div class="stat"><span>Total con lo que te deben</span><b class="num">${money(T.total)}</b></div></div>` : ''}
+    ${groups.length ? `<div class="piggy-chips">${groups.filter(g => g.k !== 'cobrar').map(g => `<span>${g.e} ${esc(g.n.split(' /')[0])} <b class="num">${money(g.list.reduce((s2, x) => s2 + (+x.amount || 0), 0))}</b></span>`).join('')}</div>` : ''}
+  </div>
+  ${groups.map(g => `<div class="sec"><span>${g.e} ${esc(g.n)}</span><span class="num">${money(g.list.reduce((s2, x) => s2 + (+x.amount || 0), 0))}</span></div>
+    <div class="list">${g.list.map(row).join('')}</div>`).join('') || `<div class="card empty" style="margin-top:12px;text-align:left"><b style="color:var(--text)">¿Para qué sirve?</b><br>Para llevar la cuenta de lo que ya tienes guardado fuera de tus cuentas del día a día: la alcancía de monedas, el efectivo de la casa, una cuenta de ahorros, o plata que alguien te debe.</div>`}
+  <button class="btn primary block" data-act="newPiggy" style="margin-top:14px">＋ Agregar a la alcancía</button>
+  <div class="quick big">${PIGGY_WHERE.slice(0, 4).map(([k, e, n]) => `<button data-act="newPiggy" data-where="${k}"><span>${e}</span>${esc(n.split(' /')[0].replace('Pendiente por cobrar', 'Por cobrar').replace('Alcancía física', 'Alcancía'))}</button>`).join('')}</div>
+  <p class="hint">Es solo un registro: no cambia tus quincenas ni tus cuentas. Para programar cuánto guardar cada quincena usa 🎯 Metas de ahorro.</p>`;
+}
+function piggySheet(x, preset = {}) {
+  const isNew = !x;
+  const base = x || { name: '', where: preset.where || 'alcancia', amount: '', note: '', who: '', due: '' };
+  const log = isNew ? [] : (x.log || []).slice().reverse();
+  openSheet(isNew ? 'Agregar a la alcancía' : base.name, `
+    ${!isNew ? `<div class="summary"><div class="m" style="margin-top:0">${pWhere(base.where)[1]} ${esc(pWhere(base.where)[2])}</div><div class="n num">${money(+base.amount || 0)}</div></div>
+      <div class="btn-row"><button type="button" class="btn soft" data-sa="add">＋ Agregar</button><button type="button" class="btn" data-sa="take">− Sacar</button></div>
+      ${base.where === 'cobrar' ? `<button type="button" class="btn primary block" data-sa="paid">✅ Ya me pagaron</button>` : ''}` : ''}
+    <div class="group">
+      <label class="field"><span>Nombre</span><input name="name" value="${esc(base.name)}" placeholder="Alcancía de monedas, sobre, préstamo a…"></label>
+      <label class="field"><span>Dónde está</span><select name="where">${PIGGY_WHERE.map(([k, e, n]) => `<option value="${k}" ${k === base.where ? 'selected' : ''}>${e} ${n}</option>`).join('')}</select></label>
+      <label class="field"><span>${isNew ? 'Cuánto hay' : 'Valor'}</span><input name="amount" inputmode="decimal" value="${base.amount === '' ? '' : base.amount}" placeholder="0.00"></label>
+      <label class="field" data-cobrar><span>¿Quién te debe?</span><input name="who" value="${esc(base.who || '')}" placeholder="Opcional"></label>
+      <label class="field" data-cobrar><span>¿Para cuándo?</span><input type="date" name="due" value="${base.due || ''}"></label>
+      <label class="field"><span>Nota</span><input name="note" value="${esc(base.note || '')}" placeholder="Opcional"></label>
+    </div>
+    ${log.length ? `<div class="sec"><span>Movimientos</span></div><div class="list">${log.slice(0, 30).map(l => `<div class="row"><span class="emo">${l.amount >= 0 ? '＋' : '−'}</span><span class="grow"><div class="t">${esc(l.note || (l.amount >= 0 ? 'Agregaste' : 'Sacaste'))}</div><div class="s">${fd(toDay(l.date))}</div></span><span class="a num ${l.amount >= 0 ? 'in' : ''}">${money(l.amount, true)}</span></div>`).join('')}</div>` : ''}
+    ${!isNew ? `<button type="button" class="btn danger block" data-sa="delete" style="margin-top:18px">Eliminar de la alcancía</button>` : ''}`,
+  {
+    submitLabel: isNew ? 'Agregar' : 'Guardar',
+    onMount(f, close) {
+      const sync = () => { const c = f.elements.where.value === 'cobrar'; f.querySelectorAll('[data-cobrar]').forEach(el => { el.hidden = !c; }); };
+      f.elements.where.addEventListener('change', sync); sync();
+      f.addEventListener('click', e => {
+        const b = e.target.closest('[data-sa]'); if (!b) return;
+        const it = S.piggy.find(y => y.id === (x && x.id)); if (!it && b.dataset.sa !== 'delete') return;
+        if (b.dataset.sa === 'add' || b.dataset.sa === 'take') {
+          const add = b.dataset.sa === 'add', v = num(prompt(add ? `¿Cuánto agregas a “${it.name}”?` : `¿Cuánto sacas de “${it.name}”?`) || '');
+          if (!(v > 0)) return;
+          const amt = add ? v : -Math.min(v, +it.amount || 0);
+          it.amount = round2((+it.amount || 0) + amt); (it.log = it.log || []).push({ date: fromDay(today()), amount: amt });
+          save(); close(); render(); toast(add ? `＋ ${money(v)} en ${it.name}` : `− ${money(-amt)} de ${it.name}`);
+        }
+        if (b.dataset.sa === 'paid') {
+          it.where = 'efectivo'; (it.log = it.log || []).push({ date: fromDay(today()), amount: 0, note: 'Te pagaron: pasó a efectivo' });
+          save(); close(); render(); toast('Listo: quedó como efectivo. Puedes cambiar dónde está.');
+        }
+        if (b.dataset.sa === 'delete') {
+          if (!confirm(`¿Eliminar “${x.name}” de la alcancía?`)) return;
+          S.piggy = S.piggy.filter(y => y.id !== x.id); save(); close(); render(); toast('Eliminado de la alcancía');
+        }
+      });
+      if (isNew) setTimeout(() => f.elements.name.focus(), 300);
+    },
+    onSubmit(f) {
+      const name = fv(f, 'name').trim() || pWhere(fv(f, 'where'))[2], where = fv(f, 'where'), amount = num(fv(f, 'amount'));
+      const data = { name, where, amount, note: fv(f, 'note').trim(), who: where === 'cobrar' ? fv(f, 'who').trim() : '', due: where === 'cobrar' ? fv(f, 'due') : '' };
+      if (isNew) S.piggy.push({ id: uid(), createdAt: new Date().toISOString(), log: amount ? [{ date: fromDay(today()), amount, note: 'Valor inicial' }] : [], ...data });
+      else {
+        const it = S.piggy.find(y => y.id === x.id), diff = round2(amount - (+it.amount || 0));
+        Object.assign(it, data);
+        if (Math.abs(diff) >= 0.01) (it.log = it.log || []).push({ date: fromDay(today()), amount: diff, note: 'Ajuste del valor' });
+      }
+      save(); render(); toast(isNew ? 'Agregado a la alcancía 🐷' : 'Guardado');
+    },
+  });
 }
 
 /* ---------- menú lateral y perfil ---------- */
@@ -2487,6 +2582,7 @@ document.addEventListener('click', e => {
         transport: () => gastoSheet(null, null, { category: 'Transporte', sub: 'Gasolina' }),
         credits: () => itemSheet(null, 'out', { category: 'Créditos', sub: 'Préstamo personal' }),
         subs: () => itemSheet(null, 'out', { category: 'Suscripciones', sub: 'Streaming' }),
+        piggy: () => piggySheet(null),
       };
       /* Si se está viendo una quincena, lo nuevo toma una fecha dentro de ella (hoy si es la actual, si no su día de pago). */
       const viewing = VIEW === 'home' && HMODE === 'one' && SEL != null && PLAN[SEL];
@@ -2495,6 +2591,8 @@ document.addEventListener('click', e => {
       break;
     }
     case 'menu': openMenu(); break;
+    case 'piggy': piggySheet(S.piggy.find(x => x.id === d.id)); break;
+    case 'newPiggy': piggySheet(null, d.where ? { where: d.where } : {}); break;
     case 'pause': { const it = S.items.find(x => x.id === d.id); if (it) setPause(it, true); break; }
     case 'unpause': { const it = S.items.find(x => x.id === d.id); if (it) setPause(it, false); break; }
     case 'balance': balanceSheet(); break;

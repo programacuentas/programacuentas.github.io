@@ -461,3 +461,8 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .tag.maybe{background:var(--amber-soft);color:var(--amber)}
 .recv{font-size:14px;color:var(--muted);margin:-6px 0 12px}
 .recv b{color:var(--text)}
+
+/* ---------- v2.3: alcancía ---------- */
+.piggy-chips{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px;color:var(--muted)}
+.piggy-chips b{color:var(--text)}
+.stats + .piggy-chips{margin-top:10px}
