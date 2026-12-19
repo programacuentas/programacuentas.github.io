@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.9.2';
+const VERSION = '1.9.3';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -1522,7 +1522,7 @@ function monInit() { if (!MON) { const p = parts(today()); MON = { y: p.y, m: p.
 function shiftMonth(y, m, n) { const k = y * 12 + (m - 1) + n; return { y: Math.floor(k / 12), m: (k % 12) + 1 }; }
 function monthNav(extra = '') {
   const { y, m } = monInit(), p = parts(today()), isNow = y === p.y && m === p.m;
-  return `<div class="pnav">
+  return `<div class="pnav month-nav">
     <button class="icon-btn" data-act="mnav" data-n="-1" aria-label="Mes anterior">${chev('l')}</button>
     <div class="range"><b>${cap(MONTHS_L[m - 1])} ${y}</b>${extra}</div>
     <button class="icon-btn" data-act="mnav" data-n="1" aria-label="Mes siguiente">${chev('r')}</button></div>

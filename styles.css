@@ -453,3 +453,4 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 @media (max-width:389px){.appbar .brand span{display:none}}
 .row.half .check{border-color:var(--accent);background:linear-gradient(90deg,var(--accent) 50%,transparent 50%)}
 .row.half .check svg{opacity:0}
+.month-nav .range b{font-size:25px;font-weight:780;letter-spacing:-.02em;line-height:1.15}
