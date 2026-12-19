@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.2';
+const VERSION = '1.7.3';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -685,7 +685,7 @@ function vHome() {
 
   const backupNote = (() => {
     const lb = S.settings.lastBackup;
-    if (S.items.length < 2) return '';
+    if (SESSION || S.items.length < 2) return ''; // con usuario, todo está en la nube
     if (lb && t - toDay(lb) < 30) return '';
     return `<button class="note warn" data-act="view" data-view="settings"><span>💾</span><span>${lb ? 'Hace más de un mes que no haces respaldo.' : 'Aún no tienes respaldo.'} Los datos viven solo en este celular: <b>exporta una copia</b>.</span></button>`;
   })();
@@ -1378,7 +1378,7 @@ async function signOut() {
 function vOnboard() {
   return `
   <div class="welcome"><div class="logo-wrap"><img class="logo" src="icons/icon.svg" alt=""></div><h1>Mis Cuentas</h1>
-    <p>Mira qué pagar en cada quincena y cuánto te queda libre. Todo se guarda solo en este celular.</p></div>
+    <p>Mira qué pagar en cada quincena y cuánto te queda libre. ${SESSION ? 'Todo se guarda en la nube con tu usuario.' : 'Todo se guarda solo en este celular.'}</p></div>
   <form id="ob" autocomplete="off">
     <div class="sec"><span>¿Cómo te llamas?</span></div>
     <div class="group">
