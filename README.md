@@ -16,6 +16,8 @@ App web (PWA) para llevar las cuentas personales por quincena, pensada para iPho
 - **Próximas quincenas**: lo que recibes, lo que pagas y lo que te queda en cada una de las siguientes 6, y un resumen que sale al abrir la app cuando empieza una quincena nueva.
 - **Tarjetas de crédito** con deuda, cupo, día de pago, aviso cuando se acerca el pago y botón para pagarla desde el banco.
 - **Mi mes**: ingresos, pagos (con su estado), gastos y ahorro del mes, con sus quincenas.
+- **Ingresos no seguros** (bonos, comisiones): se ven transparentes en cada quincena y solo suman cuando se marcan como recibidos, fecha por fecha.
+- **Pausar** pagos o suscripciones (con fecha opcional para reactivar), **deshacer** cambios y reparto manual de pagos divididos (⚖️ Balancear carga).
 - Monedas: USD, CAD, COP, MXN y EUR. Frecuencias: una vez, semanal, cada 2 semanas, dos veces al mes, mensual, cada 2 meses y anual.
 - Funciona sin internet.
 

@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.9.8';
+const VERSION = '2.0.0';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -344,7 +344,7 @@ function recText(it) {
 
 /* ---------- quincenas ---------- */
 function payItem() {
-  const inc = S.items.filter(i => i.kind === 'in' && i.rec.type !== 'once' && i.rec.type !== 'yearly');
+  const inc = S.items.filter(i => i.kind === 'in' && !i.maybe && i.rec.type !== 'once' && i.rec.type !== 'yearly');
   return inc.find(i => i.primary) || inc[0] || null;
 }
 function buildPeriods() {
@@ -420,7 +420,7 @@ function computePlan() {
       const pk = key + '@' + fromDay(P[pi].start);
       if (ov.skip) { P[pi].lines.push({ it, due: d, key, pk, kind: it.kind, amount: 0, part: 0, skip: true }); continue; }
       const amount = ov.amount != null ? ov.amount : it.amount;
-      if (it.kind === 'in') { P[pi].income += amount; P[pi].lines.push({ it, due: d, key, pk, kind: 'in', amount, part: amount }); }
+      if (it.kind === 'in') { if (!it.maybe || S.done[pk]) P[pi].income += amount; P[pi].lines.push({ it, due: d, key, pk, kind: 'in', amount, part: amount, maybe: !!it.maybe }); }
       else if (S.settings.balance && it.flexible && !ov.noSplit) flex.push({ it, due: d, key, amount, pi });
       else { P[pi].out += amount; P[pi].lines.push({ it, due: d, key, pk, kind: 'out', amount, part: amount }); }
     }
@@ -856,7 +856,7 @@ function lineRow(l) {
   const amt = l.skip ? 0 : l.part;
   let tags = '', sub = '';
   if (l.skip) sub = 'Omitido esta vez';
-  else if (l.kind === 'in') sub = (done ? 'Recibido · ' : '') + fd(l.due) + (l.it.accountId ? ' · ' + esc(accName(l.it.accountId)) : '');
+  else if (l.kind === 'in') sub = (l.maybe && !done ? '<span class="tag maybe">🎯 Si llega</span>' : '') + (done ? 'Recibido · ' : '') + fd(l.due) + (l.maybe && !done ? ' · márcalo si lo recibiste' : l.it.accountId ? ' · ' + esc(accName(l.it.accountId)) : '');
   else {
     if (l.split && !l.isDue) tags = `<span class="tag save">Apartar</span>`;
     else if (l.split) tags = `<span class="tag pay">Pagar</span>`;
@@ -866,7 +866,7 @@ function lineRow(l) {
   }
   const right = half ? `${money(round2(amt - mk))}<small>falta de ${money(amt)}</small>`
     : l.split ? `${money(amt)}<small>de ${money(l.amount)}</small>` : money(amt, l.kind === 'in');
-  return `<div class="row ${done ? 'done' : ''} ${half ? 'half' : ''} ${l.skip ? 'skip' : ''}" data-act="line" data-pk="${esc(l.pk)}" role="button" tabindex="0">
+  return `<div class="row ${done ? 'done' : ''} ${half ? 'half' : ''} ${l.skip ? 'skip' : ''} ${l.maybe && !done ? 'maybe' : ''}" data-act="line" data-pk="${esc(l.pk)}" role="button" tabindex="0">
     ${l.skip ? `<span class="emo">⏭️</span>` : `<button class="check" data-act="toggle" data-pk="${esc(l.pk)}" aria-label="${done ? 'Desmarcar' : half ? 'Completar lo que falta' : 'Marcar como hecho'}">${checkSvg}</button>`}
     <span class="grow"><div class="t">${emo(l.it.category, l.it.sub)} ${esc(lineName(l))}</div><div class="s">${sub}</div></span>
     <span class="a num ${l.kind === 'in' ? 'in' : ''}">${right}</span></div>`;
@@ -892,16 +892,16 @@ function monthData(y, m) {
   ins.sort((p, q) => p.d - q.d); outs.sort((p, q) => p.d - q.d);
   const gastos = S.tx.filter(x => x.kind === 'gasto' && toDay(x.date) >= a && toDay(x.date) <= b).sort((p, q) => p.date.localeCompare(q.date));
   const sum = (l, f) => round2(l.reduce((s2, x) => s2 + f(x), 0));
-  const tin = sum(ins, x => x.amount), tout = sum(outs, x => x.amount), tg = sum(gastos, x => -x.amount);
+  const tin = sum(ins, x => x.it.maybe && x.st !== 'done' ? 0 : x.amount), tout = sum(outs, x => x.amount), tg = sum(gastos, x => -x.amount);
   const gotIn = sum(ins, x => x.st === 'done' ? x.amount : x.paid), paidOut = sum(outs, x => x.st === 'done' ? x.amount : x.paid);
   /* Lo de antes de empezar a usar la app (o lo omitido) no se puede marcar: no cuenta como pendiente. */
-  const off = x => x.st === 'old' || x.st === 'skip' || x.st === 'pre';
+  const off = x => x.st === 'old' || x.st === 'skip' || x.st === 'pre' || (x.it.maybe && x.st !== 'done');
   const dueOut = round2(sum(outs.filter(x => !off(x)), x => x.amount) - paidOut), dueIn = round2(sum(ins.filter(x => !off(x)), x => x.amount) - gotIn);
   const nOut = outs.filter(x => !off(x)).length, nDone = outs.filter(x => x.st === 'done').length, nLate = outs.filter(x => x.st === 'late').length;
   return { a, b, ins, outs, gastos, tin, tout, tg, gotIn, paidOut, dueOut, dueIn, nOut, nDone, nLate };
 }
 function monthListsHtml(md, { gastosByCat = false } = {}) {
-  const tag = (x, kind) => ({
+  const tag = (x, kind) => x.it.maybe && x.st !== 'done' ? '<span class="tag maybe">🎯 Si llega</span>' : ({
     done: `<span class="tag ok">${kind === 'in' ? 'Recibido' : 'Pagado'}</span>`,
     part: `<span class="tag save">Pagado ${money(x.paid)}</span>`,
     pre: '<span class="tag ok">Ya estaba pagado</span>',
@@ -914,7 +914,7 @@ function monthListsHtml(md, { gastosByCat = false } = {}) {
     const lead = l ? `<button class="check" data-act="toggle" data-pk="${esc(l.pk)}" aria-label="${x.st === 'done' ? 'Desmarcar' : 'Marcar como hecho'}">${checkSvg}</button>`
       : `<span class="emo">${kind === 'in' ? emo(x.it.category) : emo(x.it.category, x.it.sub)}</span>`;
     const act = l ? `data-act="line" data-pk="${esc(l.pk)}"` : open ? `data-act="openP" data-i="${open.i}"` : `data-act="editItem" data-id="${x.it.id}"`;
-    return `<div class="row ${x.st === 'done' ? 'done' : x.st === 'part' && l ? 'half' : ''}" ${act} role="button" tabindex="0">${lead}
+    return `<div class="row ${x.st === 'done' ? 'done' : x.st === 'part' && l ? 'half' : ''} ${x.it.maybe && x.st !== 'done' ? 'maybe' : ''}" ${act} role="button" tabindex="0">${lead}
       <span class="grow"><div class="t">${l ? (kind === 'in' ? emo(x.it.category) : emo(x.it.category, x.it.sub)) + ' ' : ''}${esc(x.it.name)}</div><div class="s">${tag(x, kind)}${fd(x.d)}${x.ls.length > 1 ? ` · en ${x.ls.length} partes` : ''}</div></span>
       <span class="a num ${kind === 'in' ? 'in' : ''}">${x.st === 'part' ? `${money(round2(x.amount - x.paid))}<small>falta de ${money(x.amount)}</small>` : money(x.amount, kind === 'in')}</span></div>`;
   };
@@ -1027,7 +1027,7 @@ function periodBrief(p) {
   const ins = p.lines.filter(l => l.kind === 'in' && !l.skip && l.part > 0);
   const outs = p.lines.filter(l => l.kind === 'out' && !l.skip && l.part > 0);
   const row = (e, name, sub, amt, done, cls = '') => `<div class="mrow ${done ? 'done' : ''}"><span class="me">${e}</span><span class="grow"><b>${esc(name)}</b><small>${sub}</small></span><span class="num ${cls}">${amt}</span></div>`;
-  const inHtml = ins.map(l => row(emo(l.it.category), l.it.name, fd(l.due), money(l.part, true), isFull(l), 'in')).join('');
+  const inHtml = ins.map(l => row(emo(l.it.category), l.it.name, (l.maybe && !isFull(l) ? '🎯 Si llega · ' : '') + fd(l.due), money(l.part, true), isFull(l), 'in').replace('class="mrow ', l.maybe && !isFull(l) ? 'class="mrow maybe ' : 'class="mrow ')).join('');
   const outHtml = outs.map(l => row(emo(l.it.category, l.it.sub), lineName(l),
     (l.split && !l.isDue ? `<span class="tag save">Apartar</span>` : l.split ? `<span class="tag pay">Pagar</span>` : '') + 'Vence ' + fds(l.due),
     isPartial(l) ? `${money(round2(l.part - markedAmt(l)))} <small>falta</small>` : money(l.part), isFull(l))).join('');
@@ -1115,11 +1115,11 @@ function vPlan() {
   const once = S.items.filter(i => i.kind === 'out' && i.rec.type === 'once').sort((a, b) => a.rec.date.localeCompare(b.rec.date));
   const onceNext = once.filter(i => toDay(i.rec.date) >= t), oncePast = once.filter(i => toDay(i.rec.date) < t);
   const monthly = list => list.filter(i => next(i) != null).reduce((s, i) => s + i.amount * PER_MONTH[i.rec.type], 0);
-  const mi = monthly(ins), mo = monthly(rec);
+  const mi = monthly(ins.filter(i => !i.maybe)), mo = monthly(rec);
   const row = it => {
     const n = next(it);
     return `<button class="row" data-act="editItem" data-id="${it.id}"><span class="emo">${emo(it.category, it.sub)}</span>
-      <span class="grow"><div class="t">${esc(it.name)}${it.primary ? ' <span class="tag ok">Quincena</span>' : ''}${isPaused(it) ? ` <span class="tag">⏸️ ${pauseText(it)}</span>` : it.kind === 'out' && it.flexible && S.settings.balance ? ' <span class="tag save">Divisible</span>' : ''}</div>
+      <span class="grow"><div class="t">${esc(it.name)}${it.primary ? ' <span class="tag ok">Quincena</span>' : ''}${isPaused(it) ? ` <span class="tag">⏸️ ${pauseText(it)}</span>` : it.maybe ? ' <span class="tag maybe">🎯 Si llega</span>' : it.kind === 'out' && it.flexible && S.settings.balance ? ' <span class="tag save">Divisible</span>' : ''}</div>
       <div class="s">${it.sub ? esc(it.sub) + ' · ' : ''}${recText(it)}${n != null && it.rec.type !== 'once' ? ' · próximo ' + fds(n) : ''}${n == null && it.rec.type !== 'once' && !isPaused(it) ? ' · terminado' : ''}</div></span>
       <span class="a num ${it.kind === 'in' ? 'in' : ''}">${money(it.amount, it.kind === 'in')}</span></button>`;
   };
@@ -1571,8 +1571,9 @@ function vCal() {
   const ev = dayEvents(first, last);
   let tin = 0, tout = 0, tg = 0;
   for (const e of Object.values(ev)) {
-    tin += e.ins.reduce((s, x) => s + x.amount, 0); tout += e.outs.reduce((s, x) => s + x.amount, 0); tg += e.gastos.reduce((s, x) => s - x.amount, 0);
+    tin += e.ins.filter(x => !x.it.maybe).reduce((s, x) => s + x.amount, 0); tout += e.outs.reduce((s, x) => s + x.amount, 0); tg += e.gastos.reduce((s, x) => s - x.amount, 0);
   }
+  tin += monthData(y, m).ins.filter(x => x.it.maybe && x.st === 'done').reduce((s, x) => s + x.amount, 0);
   let cells = '';
   for (let i = 0; i < parts(first).w; i++) cells += '<span class="cd blank"></span>';
   for (let d = first; d <= last; d++) {
@@ -2077,7 +2078,8 @@ function itemSheet(it, kind = 'out', opts = {}) {
       <label class="field" data-subf><span>Subcategoría</span><select name="sub">${subOptions(it.category, it.sub)}</select></label>
       <label class="field"><span>${it.kind === 'in' ? 'Entra a' : 'Sale de'}</span><select name="accountId">${accOptions(it.accountId)}</select></label>
       <label class="toggle" data-kind="out"><input type="checkbox" name="flexible" ${it.flexible ? 'checked' : ''}><span><b>Se puede dividir entre quincenas</b><small>Para balancear: se aparta una parte en la quincena anterior al vencimiento.</small></span></label>
-      <label class="toggle" data-kind="in"><input type="checkbox" name="primary" ${it.primary ? 'checked' : ''}><span><b>Este ingreso marca mis quincenas</b><small>Cada vez que te pagan empieza una quincena nueva.</small></span></label>
+      <label class="toggle" data-kind="in"><input type="checkbox" name="maybe" ${it.maybe ? 'checked' : ''}><span><b>🎯 Ingreso no seguro</b><small>Bonos, comisiones, propinas: se ve en cada quincena pero no suma hasta que lo marques como recibido, fecha por fecha.</small></span></label>
+      <label class="toggle" data-kind="in" data-primf><input type="checkbox" name="primary" ${it.primary ? 'checked' : ''}><span><b>Este ingreso marca mis quincenas</b><small>Cada vez que te pagan empieza una quincena nueva.</small></span></label>
       <label class="field"><span>Notas</span><textarea name="notes" rows="2" placeholder="Opcional">${esc(it.notes || '')}</textarea></label>
     </div>
     <div class="group" data-not="once">
@@ -2096,6 +2098,7 @@ function itemSheet(it, kind = 'out', opts = {}) {
         f.querySelectorAll('[data-not]').forEach(el => { el.hidden = el.dataset.not === type; });
         f.querySelectorAll('[data-end]').forEach(el => { el.hidden = type === 'once' || el.dataset.end !== em; });
         f.querySelectorAll('[data-kind]').forEach(el => { el.hidden = el.dataset.kind !== k; });
+        { const pm = f.querySelector('[data-primf]'); if (pm && k === 'in') pm.hidden = f.elements.maybe.checked; }
         $('[data-datelbl]', f).textContent = { once: 'Fecha', weekly: 'Primera fecha', biweekly: 'Primera fecha', monthly: 'Empieza desde', bimonthly: 'Primer pago', semimonthly: 'Empieza desde', yearly: 'Fecha' }[type];
       };
       f.addEventListener('change', e => {
@@ -2135,7 +2138,7 @@ function itemSheet(it, kind = 'out', opts = {}) {
       if (type !== 'once' && em === 'count') { rec.count = parseInt(fv(f, 'count'), 10) || null; if (!rec.count) { toast('¿Cuántos pagos?'); return false; } }
       const k = fv(f, 'kind');
       const data = { kind: k, name, amount, category: fv(f, 'category'), sub: k === 'out' ? fv(f, 'sub') : '', accountId: fv(f, 'accountId') || null, rec,
-        flexible: k === 'out' && f.elements.flexible.checked, primary: k === 'in' && f.elements.primary.checked, notes: fv(f, 'notes').trim() };
+        flexible: k === 'out' && f.elements.flexible.checked, maybe: k === 'in' && f.elements.maybe.checked, primary: k === 'in' && !f.elements.maybe.checked && f.elements.primary.checked, notes: fv(f, 'notes').trim() };
       const wantPause = type !== 'once' && f.elements.paused.checked;
       let until = fv(f, 'pauseUntil') || null;
       if (wantPause && until && toDay(until) <= today()) { toast('La fecha para reactivar tiene que ser después de hoy'); return false; }

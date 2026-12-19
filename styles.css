@@ -454,3 +454,8 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .row.half .check{border-color:var(--accent);background:linear-gradient(90deg,var(--accent) 50%,transparent 50%)}
 .row.half .check svg{opacity:0}
 .month-nav .range b{font-size:25px;font-weight:780;letter-spacing:-.02em;line-height:1.15}
+
+/* ---------- v2.0: ingresos no seguros ---------- */
+.row.maybe,.mrow.maybe{opacity:.5}
+.row.maybe .a{font-weight:500}
+.tag.maybe{background:var(--amber-soft);color:var(--amber)}
