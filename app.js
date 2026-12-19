@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.7.7';
+const VERSION = '1.7.8';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -2045,9 +2045,12 @@ function itemSheet(it, kind = 'out', opts = {}) {
 function lineSheet(l) {
   const it = l.it, ov = S.ov[l.key] || {}, done = !!S.done[l.pk];
   const action = l.kind === 'in' ? 'recibido' : l.split && !l.isDue ? 'apartado' : 'pagado';
+  const dtx = done && S.tx.find(x => x.id === S.done[l.pk]), marked = dtx ? Math.abs(dtx.amount) : null;
+  const differs = marked != null && Math.abs(marked - l.part) >= 0.01;
   openSheet(lineName(l), `
     <div class="summary">
-      <div class="n num">${emo(it.category, it.sub)} ${money(l.skip ? 0 : l.part)}</div>
+      <div class="n num">${emo(it.category, it.sub)} ${money(differs ? marked : l.skip ? 0 : l.part)}</div>
+      ${differs ? `<div class="m">Marcaste como ${action} <b>${money(marked)}</b> el ${fd(toDay(dtx.date))}. El ${l.kind === 'in' ? 'ingreso' : 'pago'} ahora es de <b>${money(l.part)}</b>${l.split ? ' (esta parte)' : ''}. Si quieres que cuadre, desmárcalo y vuelve a marcarlo.</div>` : ''}
       <div class="m">${l.kind === 'in' ? 'Fecha' : 'Vence'} ${fd(l.due)}${l.split ? ` · Total ${money(l.amount)} · parte ${l.partNo} de ${l.parts}` : ''}</div>
       ${l.split && !l.isDue ? `<div class="m">En esta quincena <b>apartas</b> esta parte para pagarlo completo el ${fd(l.due)}.</div>` : ''}
       ${it.notes ? `<div class="m">📝 ${esc(it.notes)}</div>` : ''}
