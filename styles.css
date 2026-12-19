@@ -441,3 +441,13 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .alloc-msg .neg{color:var(--red);font-weight:600}
 .chip.mini{font-size:12px;padding:5px 10px;white-space:nowrap;flex:none;border:0}
 .row.skip-soft .t,.row.skip-soft .s{color:var(--muted)}
+
+/* ---------- v1.9.1: deshacer ---------- */
+.appbar{gap:6px}
+.ab-side{gap:4px}
+.icon-btn.sm{width:33px;height:33px;border-radius:10px}
+.icon-btn.sm svg{width:18px;height:18px}
+.appbar .avatar{width:35px;height:35px;font-size:14px}
+.appbar .brand{gap:5px;font-size:14.5px;padding:2px}
+.appbar .brand img{width:24px;height:24px;border-radius:7px}
+@media (max-width:389px){.appbar .brand span{display:none}}

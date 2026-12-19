@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -148,8 +148,24 @@ function load() {
   return clone(DEFAULT);
 }
 let S = load();
+/* Deshacer: copia de cómo estaban los datos antes de cada cambio (hasta 30). */
+const UNDO = [];
+let LAST_SAVED = JSON.stringify(S);
+const resetUndo = () => { UNDO.length = 0; LAST_SAVED = JSON.stringify(S); };
 function saveLocal() { localStorage.setItem(dataKey(), JSON.stringify(S)); }
-function save() { S.updatedAt = Date.now(); saveLocal(); if (SESSION) schedulePush(); }
+function save(undoable = true) {
+  if (undoable && LAST_SAVED) { UNDO.push(LAST_SAVED); if (UNDO.length > 30) UNDO.shift(); }
+  S.updatedAt = Date.now(); saveLocal(); LAST_SAVED = JSON.stringify(S);
+  if (SESSION) schedulePush();
+}
+function undo() {
+  if (!UNDO.length) return;
+  S = normalize(JSON.parse(UNDO.pop()));
+  S.updatedAt = Date.now(); saveLocal(); LAST_SAVED = JSON.stringify(S);
+  if (SESSION) schedulePush();
+  document.querySelectorAll('.sheet-wrap').forEach(w => w.remove());
+  render(); toast('↶ Cambio deshecho');
+}
 
 async function authCall(path, body) {
   const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:${path}?key=${CLOUD.apiKey}`,
@@ -221,7 +237,7 @@ async function pull() {
     const d = await fsGet('billeteras/' + SESSION.uid);
     const remote = d ? +d.updatedAt || 0 : 0, local = S.updatedAt || 0;
     if (d && d.data && remote > local) {
-      S = normalize(JSON.parse(d.data)); S.updatedAt = remote; saveLocal(); render();
+      S = normalize(JSON.parse(d.data)); S.updatedAt = remote; saveLocal(); resetUndo(); render();
       setSync('ok');
     } else if (!d || local > remote || SYNC.dirty) await push();
     else setSync('ok');
@@ -235,7 +251,7 @@ function endSession(keepData) {
   navReset();
   if (!keepData) localStorage.removeItem(dataKey());
   localStorage.removeItem(SESS_KEY);
-  SESSION = null; S = clone(DEFAULT); SYNC.dirty = false;
+  SESSION = null; S = clone(DEFAULT); SYNC.dirty = false; resetUndo();
   AUTH.mode = 'login'; AUTH.force = true; VIEW = 'start'; SEL = null; render();
 }
 
@@ -600,6 +616,7 @@ function hello() {
   if (!n) return 'Quincenas';
   return (h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches') + ', ' + esc(n);
 }
+const undoSvg = '<svg viewBox="0 0 24 24" width="19" height="19"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const refreshSvg = '<svg viewBox="0 0 24 24" width="19" height="19"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function appbar() {
   return `<div class="appbar">
@@ -610,6 +627,7 @@ function appbar() {
     </div>
     <button class="brand" data-act="view" data-view="start" aria-label="Inicio"><img src="icons/icon.svg" alt=""><span>Mis Cuentas</span></button>
     <div class="ab-side">
+      <button class="icon-btn sm" data-act="undo" aria-label="Deshacer" ${UNDO.length ? '' : 'disabled'}>${undoSvg}</button>
       <button class="icon-btn sm" data-act="refresh" aria-label="Actualizar">${refreshSvg}</button>
       <button class="avatar" data-act="profile" aria-label="Mi perfil">${avatarInner()}${SESSION ? `<i class="sdot ${SYNC.state}"></i>` : ''}</button>
     </div></div>`;
@@ -1047,7 +1065,7 @@ function maybeBrief() {
   const cur = currentIndex(), p = PLAN[cur]; if (!p) return;
   const k = fromDay(p.start);
   if (S.settings.briefSeen === k) return;
-  S.settings.briefSeen = k; save();
+  S.settings.briefSeen = k; save(false);
   briefSheet(cur);
 }
 
@@ -1288,7 +1306,7 @@ async function doAuth(f) {
     Object.assign(AUTH, { mode: 'login', force: false, migrate: false, busy: false, err: '', user: '' });
     INVITE = null;
     if (location.search) history.replaceState(null, '', location.pathname);
-    navReset(); SEL = null; VIEW = 'start'; ANIM_T0 = Date.now(); render(); window.scrollTo(0, 0); toast(welcome);
+    resetUndo(); navReset(); SEL = null; VIEW = 'start'; ANIM_T0 = Date.now(); render(); window.scrollTo(0, 0); toast(welcome);
   } catch (e) { fail(authMsg(e)); }
 }
 async function loadInvite(code) {
@@ -2421,6 +2439,7 @@ document.addEventListener('click', e => {
     case 'hmode': if (HMODE !== d.m) navPush(); HMODE = d.m; render(); window.scrollTo(0, 0); break;
     case 'openP': navPush(); SEL = +d.i; HMODE = 'one'; VIEW = 'home'; render(); window.scrollTo(0, 0); break;
     case 'navBack': navBack(); break;
+    case 'undo': undo(); break;
     case 'navFwd': navFwd(); break;
     case 'refresh':
       sessionStorage.setItem('mc-nav', JSON.stringify({ ...navState(), y: window.scrollY }));
