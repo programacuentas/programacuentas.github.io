@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '1.9.6';
+const VERSION = '1.9.7';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -2023,7 +2023,7 @@ function addSheet(date) {
       f.addEventListener('click', e => {
         const b = e.target.closest('[data-sa]'); if (!b) return;
         close();
-        setTimeout(() => ({ gasto: () => gastoSheet(null, d), pago: () => itemSheet(null, 'out'), ingreso: () => itemSheet(null, 'in'), goal: () => goalSheet(null), transfer: () => transferSheet() })[b.dataset.sa](), 180);
+        setTimeout(() => ({ gasto: () => gastoSheet(null, d), pago: () => itemSheet(null, 'out', { date: d }), ingreso: () => itemSheet(null, 'in', { date: d }), goal: () => goalSheet(null), transfer: () => transferSheet() })[b.dataset.sa](), 180);
       });
     },
   });
@@ -2462,7 +2462,10 @@ document.addEventListener('click', e => {
         credits: () => itemSheet(null, 'out', { category: 'Créditos', sub: 'Préstamo personal' }),
         subs: () => itemSheet(null, 'out', { category: 'Suscripciones', sub: 'Streaming' }),
       };
-      if (d.date) addSheet(d.date); else if (byView[VIEW]) byView[VIEW](); else addSheet(VIEW === 'cal' && CALDAY != null ? fromDay(CALDAY) : null);
+      /* Si se está viendo una quincena, lo nuevo toma una fecha dentro de ella (hoy si es la actual, si no su día de pago). */
+      const viewing = VIEW === 'home' && HMODE === 'one' && SEL != null && PLAN[SEL];
+      const inView = viewing ? fromDay(Math.min(Math.max(today(), PLAN[SEL].start), PLAN[SEL].end)) : null;
+      if (d.date) addSheet(d.date); else if (byView[VIEW]) byView[VIEW](); else addSheet(inView || (VIEW === 'cal' && CALDAY != null ? fromDay(CALDAY) : null));
       break;
     }
     case 'menu': openMenu(); break;
