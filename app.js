@@ -4,7 +4,7 @@
    Con usuario y PIN, además se guarda en Firebase (Firestore) y se sincroniza entre celulares. */
 
 const KEY = 'mis-cuentas.v1';
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
 
 /* ---------- fechas (días enteros en UTC, sin problemas de horario de verano) ---------- */
 const DAY = 86400000;
@@ -577,6 +577,8 @@ const markTx = l => { const id = S.done[l.pk]; return id ? S.tx.find(x => x.id =
 const markedAmt = l => { if (!S.done[l.pk]) return 0; const tx = markTx(l); return round2(tx ? Math.min(Math.abs(tx.amount), l.part) : l.part); };
 const isFull = l => !!S.done[l.pk] && markedAmt(l) >= l.part - 0.004;
 const isPartial = l => !!S.done[l.pk] && !isFull(l);
+/* Si el pago o ingreso no tiene cuenta, el dinero entra o sale de la cuenta principal (la primera que no es tarjeta). */
+const mainAccountId = () => (S.accounts.find(a => a.type !== 'tarjeta') || S.accounts[0] || {}).id || null;
 function toggleLine(pk, { unmark = false } = {}) {
   const l = LINES[pk]; if (!l || l.skip) return;
   if (l.kind === 'save') return toggleGoal(l);
@@ -591,7 +593,7 @@ function toggleLine(pk, { unmark = false } = {}) {
   } else {
     const tx = {
       id: uid(), date: fromDay(today()), amount: l.kind === 'in' ? l.part : -l.part,
-      accountId: l.it.accountId || null, kind: l.kind === 'in' ? 'ingreso' : 'pago', ref: pk, category: l.it.category, sub: l.it.sub || '',
+      accountId: (l.it.accountId && S.accounts.some(a => a.id === l.it.accountId) ? l.it.accountId : mainAccountId()), kind: l.kind === 'in' ? 'ingreso' : 'pago', ref: pk, category: l.it.category, sub: l.it.sub || '',
       note: l.it.name + (l.split ? ` (parte ${l.partNo} de ${l.parts})` : ''),
     };
     S.tx.push(tx); S.done[pk] = tx.id;
@@ -811,6 +813,8 @@ function vHome() {
     <div class="lbl">Te queda libre</div>
     <div class="big num ${p.free < 0 ? 'neg' : 'pos'}">${money(p.free)}</div>
     ${perDay}
+    ${(() => { const ii = p.lines.filter(l => l.kind === 'in' && !l.skip && (!l.maybe || S.done[l.pk])); const exp = round2(ii.reduce((s2, l) => s2 + l.part, 0)), got = round2(ii.reduce((s2, l) => s2 + markedAmt(l), 0));
+      return exp > 0 ? `<div class="recv">💵 Recibido <b class="num">${money(got)}</b> de ${money(exp)}${got >= exp - 0.004 ? ' ✓' : ` · falta recibir <b class="num">${money(round2(exp - got))}</b>`}</div>` : ''; })()}
     <div class="stats ${p.save > 0 ? 'four' : ''}">
       <div class="stat"><span>Ingresos</span><b class="num">${money(p.income)}</b></div>
       <div class="stat"><span>Pagos</span><b class="num">${money(p.out)}</b></div>
@@ -1011,6 +1015,7 @@ function vMonth() {
       <div class="stat"><span>Gastos</span><b class="num">${money(md.tg)}</b></div>
       <div class="stat"><span>Ahorro</span><b class="num">${money(tsave)}</b></div>
     </div>
+    ${md.tin > 0 ? `<div class="recv" style="margin-top:12px">💵 Recibido <b class="num">${money(md.gotIn)}</b> de ${money(md.tin)}${md.gotIn >= md.tin - 0.004 ? ' ✓' : ` · falta recibir <b class="num">${money(round2(md.tin - md.gotIn))}</b>`}</div>` : ''}
     ${md.nOut ? `<div class="progress"><i style="width:${Math.min(100, Math.round(md.paidOut / (md.paidOut + md.dueOut || 1) * 100))}%"></i></div><div class="progress-l"><span>Pagado ${money(md.paidOut)}</span><span>Falta ${money(md.dueOut)}</span></div>` : ''}
   </div>
   ${balanceBtn()}

@@ -459,3 +459,5 @@ i.in{background:var(--accent)} i.out{background:var(--red)} i.g{background:var(-
 .row.maybe,.mrow.maybe{opacity:.5}
 .row.maybe .a{font-weight:500}
 .tag.maybe{background:var(--amber-soft);color:var(--amber)}
+.recv{font-size:14px;color:var(--muted);margin:-6px 0 12px}
+.recv b{color:var(--text)}
